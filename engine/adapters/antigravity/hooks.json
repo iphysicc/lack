@@ -1,0 +1,49 @@
+{
+  "lack": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/session-start.py",
+        "timeout": 30
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/pre-tool-use.py",
+            "timeout": 12
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command|read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/post-tool-use.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/pre-invocation.py",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/stop.py",
+        "timeout": 30
+      }
+    ]
+  }
+}

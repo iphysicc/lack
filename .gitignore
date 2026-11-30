@@ -1,0 +1,23 @@
+# Generated per machine by `lack index`; the engine is the only writer.
+/MEMORY.md
+# Machine-local engine state (usage log, session traces, approvals).
+/.local/
+.obsidian/
+# Harness files that appear when a session runs with the brain as its project. The brain never carries them.
+/.claude/
+CLAUDE.local.md
+.trash/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+# Secrets and binaries never enter the brain (`lack sync` also blocks secret-like lines).
+.env*
+*.key
+*.pem
+.credentials.json
+*.png
+*.jpg
+*.jpeg
+*.pdf
+*.zip

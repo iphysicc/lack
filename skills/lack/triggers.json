@@ -1,0 +1,18 @@
+{
+  "should": [
+    "we decided to drop vector search for good, write that down so nobody proposes it again",
+    "remember that I like short replies without preamble, save it",
+    "update the billing note, the Windows build is passing in CI now",
+    "two notes in memory contradict each other, can you fix one",
+    "add an open item for me: renew the domain before December",
+    "the deploy skill is missing the rollback step, edit it"
+  ],
+  "should_not": [
+    "why does my useEffect run twice in dev",
+    "show me what the billing note says",
+    "deploy the account service to prod",
+    "what did we decide about forum moderation?",
+    "git stash drop in ~/projects/app, how do I get that stash back",
+    "summarize this file: ~/projects/app/README.md"
+  ]
+}

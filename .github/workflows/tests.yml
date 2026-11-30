@@ -1,0 +1,50 @@
+# Engine and guard tests on Linux and on Windows under Git Bash.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: windows-latest
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Versions
+        run: |
+          python --version
+          git --version
+          command -v timeout && timeout --version | head -1
+      - name: Engine tests
+        run: python -m unittest discover -s engine/tests -t engine
+      - name: Guard tests
+        if: always()
+        run: python engine/guard/bash-guard-test.py
+      - name: CLI smoke
+        if: always()
+        run: |
+          git config --global user.name ci && git config --global user.email ci@example.com
+          git remote remove origin   # the checkout's origin is the template, which init refuses
+          sh engine/lack init --owner Ann --language English
+          sh engine/lack check
+          sh engine/lack index
+          echo '{"hook_event_name":"PostToolUse","session_id":"ci","tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/"}' | sh engine/lack hook post-tool

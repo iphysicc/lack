@@ -1,0 +1,27 @@
+#!/usr/bin/env sh
+# Launcher: find a real Python 3 (python3, python, py; Windows Store stubs fail the version probe)
+# and run the engine. Hooks call this file, so it must stay POSIX sh and exit 0 when Python is missing:
+# a broken brain must never block the agent. (The bash guard is wired separately and fails closed.)
+#
+# `lack hook ...` does not exec Python: Python itself exits 2 for "cannot open file" and 1 for a crash, and
+# the harness reads exit 2 as "block this turn". The engine signals its one deliberate block (the stop hook
+# found a file this session wrote that must not be committed) with exit 3; only that becomes exit 2 here.
+# Every other status, a missing lack.py and a missing Python included, is exit 0.
+here=$(cd "$(dirname "$0")" && pwd)
+for c in python3 python py; do
+  p=$(command -v "$c" 2>/dev/null) || continue
+  "$p" -c 'import sys; sys.exit(sys.version_info[0] < 3)' </dev/null >/dev/null 2>&1 || continue
+  if [ "$1" = "hook" ]; then
+    if [ ! -r "$here/lack.py" ]; then
+      echo "lack: $here/lack.py is missing or unreadable; hook skipped (restore the brain: git -C \"$here/..\" status)."
+      exit 0
+    fi
+    "$p" "$here/lack.py" "$@"
+    rc=$?
+    [ "$rc" -eq 3 ] && exit 2
+    exit 0
+  fi
+  exec "$p" "$here/lack.py" "$@"
+done
+echo "lack: Python 3 not found; brain engine is not running (install Python 3)."
+exit 0
