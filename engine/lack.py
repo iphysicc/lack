@@ -2,6 +2,7 @@
 """lack: the engine's single entry point.
 
     lack init [--owner NAME] ...     personalise a fresh copy of the template (rules, profile, config)
+    lack update [--apply SHA|--skip SHA]  show engine changes in the public template; apply after the owner agrees
     lack check [--fast] [PATH ...]   lint the brain (read-only)
     lack index                       regenerate MEMORY.md from frontmatter
     lack sync [--quick]              commit own/settled files, merge through the gate, push
@@ -49,6 +50,18 @@ def cmd_init(brain, args) -> int:
                           None if args.english_brain is None else args.english_brain == "yes",
                           allow_public=args.allow_public, force=args.force)
     print("\n".join(msgs))
+    return code
+
+
+def cmd_update(brain, args) -> int:
+    from lacklib import update
+    if args.apply:
+        code, msg = update.apply(brain, args.apply)
+    elif args.skip:
+        code, msg = update.skip(brain, args.skip)
+    else:
+        code, msg = update.show(brain)
+    print(msg)
     return code
 
 
@@ -217,6 +230,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("init"); s.add_argument("--owner"); s.add_argument("--assistant"); s.add_argument("--language")
     s.add_argument("--english-brain", choices=["yes", "no"]); s.add_argument("--allow-public", action="store_true")
     s.add_argument("--force", action="store_true"); s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("update"); g = s.add_mutually_exclusive_group(); g.add_argument("--apply", metavar="SHA")
+    g.add_argument("--skip", metavar="SHA"); s.set_defaults(fn=cmd_update)
     s = sub.add_parser("check"); s.add_argument("--fast", action="store_true"); s.add_argument("paths", nargs="*"); s.set_defaults(fn=cmd_check)
     s = sub.add_parser("index"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("sync"); s.add_argument("--quick", action="store_true"); s.add_argument("--session", default=""); s.set_defaults(fn=cmd_sync)

@@ -68,6 +68,7 @@ The hooks still run as your user: session start installs the brain's skills into
 |---|---|
 | `english_only` | Lint non-English letters outside quotes (default `true`; models read English best). `lack init` sets it. |
 | `allowed_words` | Words the English-only lint skips, such as names (`lack init` adds non-ASCII owner and assistant names). |
+| `upstream_check`, `upstream` | Daily check for engine updates (default on) and the repo it checks (default this one). |
 | `correction_phrases` | Extra phrases for `lack corrections`, in any language, e.g. `["nein", "falsch"]`. |
 | `repos` | Repos whose recent commits appear in the session-start summary. |
 | `monitor_file`, `monitor_silent` | A status file the summary shows (for example from your own server monitor). |
@@ -80,21 +81,19 @@ Guard files, also in `.local/`:
 
 ## Commands
 
-`sh ~/lack/engine/lack --help` lists them all: `init`, `check`, `index`, `sync`, `approve`, `review`, `decisions`, `summary`, `usage`, `skills`, `setup`, `corrections`, `skilltest`, `hook`.
+`sh ~/lack/engine/lack --help` lists them all: `init`, `update`, `check`, `index`, `sync`, `approve`, `review`, `decisions`, `summary`, `usage`, `skills`, `setup`, `corrections`, `skilltest`, `hook`.
 
 ## Updating the engine
 
-Your brain is a copy, so pull engine updates from this repo and review them like any gated change:
+Once a day, the session-start summary checks this repo for a newer engine. When there is one, the agent tells you. Nothing is applied on its own: the engine is what guards your machine, so a change to it waits for your yes.
 
 ```sh
-cd ~/lack
-git remote add upstream https://github.com/iphysicc/lack   # once
-git fetch upstream
-git diff HEAD upstream/main -- engine skills/lack skills/lack-sweep   # read it
-git checkout upstream/main -- engine skills/lack skills/lack-sweep && sh engine/lack sync
+sh ~/lack/engine/lack update                 # what would change (engine/, skills/lack, skills/lack-sweep)
+sh ~/lack/engine/lack update --apply <sha>   # after you have seen the diff; the bash guard asks you first
+sh ~/lack/engine/lack update --skip <sha>    # stop mentioning this version
 ```
 
-Your other machines will then ask you to approve the engine change. That's expected.
+Your rules, notes and other skills are never touched. After applying, run `lack setup --check` and `lack skills`. Your other machines will then ask you to approve the engine change, as with any gated change. To turn the daily check off, set `"upstream_check": false` in `.local/config.json`.
 
 ## Antigravity
 

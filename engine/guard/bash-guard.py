@@ -520,6 +520,7 @@ def _pg_restore_clean(args):
     return False
 
 
+LACK_UPDATE_ASK = "lack update --apply replaces the engine with the public template's version; only the owner approves it"
 LACK_APPROVE_ASK = "lack approve merges remote changes to rules, skills or engine code; only the owner approves it"
 LACK_SCRIPTS = {"lack", "lack.py"}
 LACK_INTERPRETERS = {"sh", "bash", "dash", "zsh", "ksh", "python", "python3", "py"}
@@ -556,6 +557,8 @@ def runs_lack_approve(prog, args):
     else:
         return False
     plain = [a for a in rest if not a.startswith("-")]
+    if bool(plain) and plain[0] == "update" and any(a == "--apply" or a.startswith("--apply=") for a in rest):
+        return "update"
     return bool(plain) and plain[0] == "approve"
 
 
@@ -618,7 +621,10 @@ def ask_reason(words, prog, args, cwd):
         for m in SQL_STMT.finditer(seg_text):
             if not re.search(r"\bWHERE\b", m.group(2), re.I):
                 return "SQL DELETE/UPDATE without WHERE"
-    if runs_lack_approve(prog, args):
+    approve = runs_lack_approve(prog, args)
+    if approve == "update":
+        return LACK_UPDATE_ASK
+    if approve:
         return LACK_APPROVE_ASK
     if prog == "dropdb":
         return "PostgreSQL dropdb"

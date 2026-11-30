@@ -209,6 +209,10 @@ def _w_sync_health(brain: core.Brain) -> List[str]:
     return out
 
 
+def _w_upstream(brain: core.Brain) -> List[str]:
+    return _mod("update").summary_lines(brain)
+
+
 def _w_monitor(brain: core.Brain) -> Tuple[List[str], bool]:
     """Returns (warning lines, clean)."""
     cfg = brain.config()
@@ -374,7 +378,7 @@ def render(brain: core.Brain, session: str = "", gate_notice: Optional[str] = No
     """
     warnings: List[str] = []
     for fn in (_w_pending_messages, lambda b: _w_sync(b, gate_notice), _w_check, _w_review_due,
-               lambda b: _w_sessions(b, session), _w_debt, _w_sync_health):
+               lambda b: _w_sessions(b, session), _w_debt, _w_sync_health, _w_upstream):
         warnings.extend(_section(fn, brain))
     clean_monitor = False
     try:
