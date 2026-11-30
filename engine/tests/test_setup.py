@@ -448,6 +448,29 @@ class ApplyRevertTests(ApplyBase):
         self.assertEqual(self.md.read_text(encoding="utf-8"), "\n".join(setup.rule_imports(self.brain)) + "\n")
         self.assertEqual(self.doctor(), [])
 
+    def test_older_guard_wrapper_is_replaced_not_doubled(self):
+        self.apply()
+        data = self.load()
+        old = data["hooks"]["PreToolUse"][0]["hooks"][0]["command"].replace("ask the owner", "ask Mert")
+        data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = old       # what an older engine wrote
+        data["hooks"]["PreToolUse"].insert(0, {"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "my-own-bash-check"}]})
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        self.assertTrue(any("missing or outdated PreToolUse" in m for m in self.doctor()), self.doctor())
+        self.apply()
+        cmds = [h["command"] for e in self.load()["hooks"]["PreToolUse"] for h in e["hooks"]]
+        self.assertEqual(cmds, ["my-own-bash-check", setup.guard_command(self.brain)])
+        self.assertEqual(self.doctor(), [])
+
+    def test_doctor_reports_a_leftover_older_guard(self):
+        self.apply()
+        data = self.load()
+        old = dict(data["hooks"]["PreToolUse"][0]["hooks"][0])
+        old["command"] = old["command"].replace("ask the owner", "ask Mert")
+        data["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [old]})
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        self.assertTrue(any("older copy of the bash guard" in m for m in self.doctor()), self.doctor())
+
     def test_unrelated_settings_hooks_and_order_preserved(self):
         before = {
             "model": "x", "env": {"A": "\u00fc\u00e7"},

@@ -175,6 +175,12 @@ def doctor(brain: core.Brain, settings_path: Optional[Path] = None, claude_md: O
                     if to is not None and (not isinstance(to, (int, float)) or isinstance(to, bool) or to < 12):
                         problems.append("the bash guard hook timeout is %r, expected %d: a hook timeout lets the "
                                         "command through (run: lack setup)" % (to, GUARD_TIMEOUT))
+            stale = [h for e in hooks.get(event, []) if isinstance(e, dict)
+                     for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else [])
+                     if _is_copy(h, needle) and h.get("command") != needle]
+            if stale:
+                problems.append("an older copy of the bash guard is still in %s, so the guard runs twice "
+                                "(run: lack setup --apply)" % settings_path)
     guard = brain.root / "engine" / "guard" / "bash-guard.py"
     try:
         last = guard.read_text(encoding="utf-8").rstrip("\r\n").split("\n")[-1].rstrip("\r")
@@ -331,6 +337,27 @@ def _new_backup_path(path: Path) -> Path:
     return _unique_sibling(path, "lack-backup")
 
 
+def _guard_family(command: str) -> Optional[str]:
+    """The `G="<path>/engine/guard/bash-guard.py"` head of a guard wrapper, or None for any other command.
+    A wrapper written by an older engine (other message text, other recovery URL) has the same head, so an
+    update replaces it instead of leaving two guards side by side."""
+    if command.startswith('G="') and GUARD_SENTINEL in command:
+        head = command.split(";", 1)[0]
+        if head.endswith('/engine/guard/bash-guard.py"'):
+            return head
+    return None
+
+
+def _is_copy(h, cmd: str) -> bool:
+    """True when hook `h` runs `cmd` or an older version of the same Lack guard."""
+    if not (isinstance(h, dict) and isinstance(h.get("command"), str)):
+        return False
+    if h["command"] == cmd:
+        return True
+    fam = _guard_family(cmd)
+    return fam is not None and _guard_family(h["command"]) == fam
+
+
 def _same_hook_entry(a: dict, b: dict) -> bool:
     return a == b
 
@@ -373,10 +400,10 @@ def _merge_settings(brain: core.Brain, old: dict, replace: List[str]) -> dict:
             rebuilt = []
             for e in kept:
                 if not (isinstance(e, dict) and isinstance(e.get("hooks"), list)
-                        and any(isinstance(h, dict) and h.get("command") == cmd for h in e["hooks"])):
+                        and any(_is_copy(h, cmd) for h in e["hooks"])):
                     rebuilt.append(e)
                     continue
-                others = [h for h in e["hooks"] if not (isinstance(h, dict) and h.get("command") == cmd)]
+                others = [h for h in e["hooks"] if not _is_copy(h, cmd)]
                 if others:
                     rebuilt.append(dict(e, hooks=others))
                 elif not placed:
@@ -400,8 +427,8 @@ def _drop_other_copies(kept: list, lack_entry: dict, cmd: str) -> list:
                 seen = True
             continue
         if isinstance(e, dict) and isinstance(e.get("hooks"), list) \
-                and any(isinstance(h, dict) and h.get("command") == cmd for h in e["hooks"]):
-            others = [h for h in e["hooks"] if not (isinstance(h, dict) and h.get("command") == cmd)]
+                and any(_is_copy(h, cmd) for h in e["hooks"]):
+            others = [h for h in e["hooks"] if not _is_copy(h, cmd)]
             if others:
                 out.append(dict(e, hooks=others))
             continue
@@ -415,6 +442,11 @@ def _guard_problem(brain: core.Brain, settings: dict) -> Optional[str]:
         return "disableAllHooks is true in the settings file: no hook would run, including the bash guard. Remove it first."
     want = guard_command(brain)
     pre = settings.get("hooks", {}).get("PreToolUse", [])
+    stale = [h for e in (pre if isinstance(pre, list) else []) if isinstance(e, dict)
+             for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else [])
+             if _is_copy(h, want) and h.get("command") != want]
+    if stale:
+        return "an older copy of the Lack bash guard is still in the settings (run: lack setup --apply)."
     for e in pre if isinstance(pre, list) else []:
         if not (isinstance(e, dict) and e.get("matcher") == "Bash" and isinstance(e.get("hooks"), list)):
             continue
