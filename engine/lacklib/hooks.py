@@ -394,6 +394,7 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
         res = _run_sync(brain, ev, quick=False)
         sync_msgs = list(res.messages)
         notice = str(getattr(res, "notice", "") or "")     # the assessment sync already made: not repeated below
+        _drop_stale_notices(brain, res)
     except Exception as e:  # noqa: BLE001
         sync_msgs = [_failed("sync", e)]
     try:
@@ -573,6 +574,7 @@ def _stop(brain: core.Brain, ev: core.Event) -> HookOutput:
     prefixes = ["not committed: %s:" % clean(r) for r in mine]
     blocked = [m for m in res.messages if m.startswith("not committed:") and any(m.startswith(p) for p in prefixes)]
     rest = [m for m in res.messages if m not in blocked]
+    _drop_stale_notices(brain, res)
     if rest:
         _append_pending(brain, rest)
     if mine:
@@ -580,6 +582,37 @@ def _stop(brain: core.Brain, ev: core.Event) -> HookOutput:
             blocked = ["not committed: " + ", ".join(_clean(r, 200) for r in mine)]
         return HookOutput(exit_code=2, stderr="\n".join(blocked + [STOP_BLOCKED_TAIL]))
     return HookOutput()
+
+
+def _drop_stale_notices(brain: core.Brain, res) -> None:
+    """Remove stored messages about the remote once this run has examined the remote itself.
+
+    The stop hook stores the gate notice for the next session; after the owner approves and the change
+    merges, that stored line would ask for the same approval again. The run's own messages (appended
+    after this, or printed at session start) carry the current state, so nothing pending is lost. A run
+    that could not examine the remote (offline, out of time) leaves the stored lines alone. Never raises.
+    """
+    try:
+        if not getattr(res, "noticed", False):
+            return
+        from . import sync
+        path = brain.local / PENDING_FILE
+        text = _read_text(path)
+        if not text:
+            return
+        lines = text.splitlines()
+        keep = [l for l in lines if not sync.is_remote_notice(l)]
+        if len(keep) == len(lines):
+            return
+        if any(l.strip() for l in keep):
+            tmp = "%s.tmp.%d" % (path, os.getpid())
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(keep) + "\n")
+            os.replace(tmp, str(path))
+        else:
+            os.remove(str(path))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _append_pending(brain: core.Brain, lines: List[str]) -> None:

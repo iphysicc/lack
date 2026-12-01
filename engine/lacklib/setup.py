@@ -193,6 +193,15 @@ def doctor(brain: core.Brain, settings_path: Optional[Path] = None, claude_md: O
         problems.append("the bash guard file %s lacks its end-of-file sentinel (truncated?): every Bash command is "
                         "blocked. Restore it from git" % guard)
     try:
+        cmd_path, cmd_state = _command_state(brain)
+        if cmd_state in ("missing", "outdated"):
+            problems.append("the lack command is %s in %s: commands the engine names (lack sync, lack approve) "
+                            "would not run as written (run: sh %s/engine/lack setup --apply)"
+                            % ("not installed" if cmd_state == "missing" else "outdated", cmd_path.parent,
+                               _tilde(brain.root)))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         md_text = claude_md.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         md_text = ""
@@ -255,6 +264,80 @@ def install_skills(brain: core.Brain) -> List[str]:
 # The backup record lives next to the settings file, not in the brain: a brain that is deleted and cloned again
 # (the usual recovery) must still be able to revert. {original path: {"backup": path or null if the file did not
 # exist, "applied_sha256": sha256 of the bytes apply wrote}}.
+# ---------------------------------------------------------------- the `lack` command
+
+COMMAND_MARK = "# lack-command: written by `lack setup --apply`; `lack setup --revert` removes it."
+COMMAND_DIRS = (".local/bin", "bin")        # under the home directory; used only when already on PATH
+
+
+def _command_dir() -> Optional[Path]:
+    """The first personal bin directory that exists and is on PATH; None when there is none (setup never
+    creates one and never edits PATH)."""
+    def norm(x) -> str:
+        return os.path.normcase(os.path.normpath(os.path.expanduser(str(x))))
+    on_path = {norm(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d}
+    for rel in COMMAND_DIRS:
+        d = Path.home() / rel
+        if d.is_dir() and norm(d) in on_path:
+            return d
+    return None
+
+
+def command_text(brain: core.Brain) -> str:
+    """A regular file, not a symlink (the brain refuses symlinks and the launcher is not executable in git):
+    it hands every argument to the launcher."""
+    t = _tilde(brain.root)
+    root = "$HOME" + _dq(t[1:]) if t.startswith("~") else _dq(t)
+    return '#!/bin/sh\n%s\nexec sh "%s/engine/lack" "$@"\n' % (COMMAND_MARK, root)
+
+
+def _command_state(brain: core.Brain) -> Tuple[Optional[Path], str]:
+    """(path, state): state is "none" (no bin directory on PATH), "missing", "current", "outdated" (ours,
+    for another brain path or an older form) or "foreign" (not written by setup: never touched)."""
+    d = _command_dir()
+    if d is None:
+        return None, "none"
+    path = d / "lack"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return path, "foreign"
+    try:
+        have = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
+    except FileNotFoundError:
+        return path, "missing"
+    except OSError:
+        return path, "foreign"
+    if COMMAND_MARK not in have.split("\n"):
+        return path, "foreign"
+    return path, "current" if have == command_text(brain) else "outdated"
+
+
+def install_command(brain: core.Brain) -> List[str]:
+    """Put `lack` on PATH so the commands the engine's messages name can be run as written. Never raises."""
+    try:
+        path, state = _command_state(brain)
+        if state in ("none", "current"):
+            return []
+        if state == "foreign":
+            return ["command: %s exists and was not written by lack setup; left unchanged (run the engine as: "
+                    "sh %s/engine/lack)." % (path, _tilde(brain.root))]
+        _write_bytes(path, command_text(brain).encode("utf-8"), 0o755)
+        return ["command: installed %s (runs sh %s/engine/lack)." % (path, _tilde(brain.root))]
+    except Exception as e:  # noqa: BLE001
+        return ["command: could not install the lack command (%s: %s)." % (type(e).__name__, e)]
+
+
+def remove_command(brain: core.Brain) -> List[str]:
+    """Remove the command file setup wrote; a file setup did not write is never touched. Never raises."""
+    try:
+        path, state = _command_state(brain)
+        if state not in ("current", "outdated"):
+            return []
+        path.unlink()
+        return ["command: removed %s." % path]
+    except Exception as e:  # noqa: BLE001
+        return ["command: could not remove the lack command (%s: %s)." % (type(e).__name__, e)]
+
+
 BACKUP_RECORD = ".lack-setup-backup.json"
 PROBE_OK_COMMAND = "echo lack-probe"
 PROBE_BLOCK_COMMAND = "lack-guard-probe"
@@ -579,7 +662,7 @@ def _apply(brain: core.Brain, settings_path: Path, claude_md: Path, replace: Lis
         msgs.append("CLAUDE.md: %s already imports the rules, unchanged." % claude_md)
     notes = _import_notes(brain, new_md, claude_md.parent)
     if not (settings_changed or md_changed):
-        return msgs + notes
+        return msgs + install_command(brain) + notes
 
     record_file = _record_path(settings_path)
     record = _read_record(record_file)
@@ -626,13 +709,13 @@ def _apply(brain: core.Brain, settings_path: Path, claude_md: Path, replace: Lis
             except OSError:
                 pass
         return ["apply failed while writing (%s: %s); restored the files it had already changed." % (type(e).__name__, e)]
-    return msgs + notes
+    return msgs + install_command(brain) + notes
 
 
 def revert(brain: core.Brain, settings_path: Optional[Path] = None, claude_md: Optional[Path] = None) -> List[str]:
     """Restore settings and CLAUDE.md from the backups `apply` recorded. Never raises."""
     try:
-        return _revert(brain, *_default_paths(settings_path, claude_md))
+        return _revert(brain, *_default_paths(settings_path, claude_md)) + remove_command(brain)
     except Exception as e:
         return ["lack setup revert failed (%s: %s)." % (type(e).__name__, e)]
 

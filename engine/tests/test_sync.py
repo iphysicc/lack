@@ -2326,5 +2326,102 @@ class Recovery(EnvCase):
         self.assertIn("notes/mine.md", git(env.a.root, "ls-files"))
 
 
+class OtherSessionsClaimVsLaterWrites(EnvCase):
+    """A claim of another session covers only that session's write: a later edit by someone else frees the path."""
+
+    def write_trace(self, env, session, rel, age):
+        d = env.a.ensure_local() / "sessions"
+        d.mkdir(exist_ok=True)
+        with open(str(d / (session + ".tsv")), "a", encoding="utf-8", newline="\n") as f:
+            f.write("%d\twrite\t%s\n" % (time.time() - age, rel))
+
+    def test_edit_after_a_finished_sessions_write_is_committed_once_settled(self):
+        # Seen live: session A wrote a note and committed it, then ended without its session-end hook, so its
+        # trace stayed. A shell edit by B an hour later was held back for as long as A's trace looked live.
+        env = self.fresh()
+        put(env.a, "notes/shared.md", "A's text\n", age=3600)
+        self.write_trace(env, "A", "notes/shared.md", age=3600)
+        self.assertEqual(sync.sync(env.a, "A", quick=True).committed, ["notes/shared.md"])
+        put(env.a, "notes/shared.md", "A's text\nB's later line\n", age=core.SETTLE_SECONDS + 10)
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, ["notes/shared.md"])
+
+    def test_such_an_edit_still_waits_until_it_is_settled(self):
+        env = self.fresh()
+        put(env.a, "notes/shared.md", "A's text\nB half done\n", age=0)
+        self.write_trace(env, "A", "notes/shared.md", age=3600)
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, [])
+        old = time.time() - core.SETTLE_SECONDS - 10
+        os.utime(env.a.abs("notes/shared.md"), (old, old))
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, ["notes/shared.md"])
+
+    def test_the_other_sessions_own_uncommitted_write_is_still_held(self):
+        env = self.fresh()
+        put(env.a, "notes/theirs.md", "A is mid-turn\n", age=core.SETTLE_SECONDS + 500)
+        self.write_trace(env, "A", "notes/theirs.md", age=core.SETTLE_SECONDS + 500)
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, [])
+        self.assertNotIn("notes/theirs.md", git(env.a.root, "ls-files"))
+
+    def test_the_latest_write_of_any_other_session_is_the_one_compared(self):
+        env = self.fresh()
+        put(env.a, "notes/theirs.md", "x\n", age=core.SETTLE_SECONDS + 100)
+        self.write_trace(env, "A", "notes/theirs.md", age=3600)                          # long before the change
+        self.write_trace(env, "B", "notes/theirs.md", age=core.SETTLE_SECONDS + 100)     # B made the change
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, [])
+
+    def test_a_file_claimed_by_both_still_waits_however_old_the_other_claim_is(self):
+        # A live session mid-turn looks exactly like a finished one here, so an own write never beats it at once.
+        env = self.fresh()
+        put(env.a, "notes/both.md", "x\n", age=0)
+        self.write_trace(env, "A", "notes/both.md", age=3600)
+        self.write_trace(env, "C", "notes/both.md", age=0)
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, [])
+        old = time.time() - core.SETTLE_SECONDS - 10
+        os.utime(env.a.abs("notes/both.md"), (old, old))
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, ["notes/both.md"])
+
+
+class RemoteNoticeState(EnvCase):
+    """`noticed` tells the hooks that a run examined the remote, so stored copies of older notices are stale."""
+
+    def test_every_remote_notice_text_is_recognised(self):
+        env = self.fresh()
+        for text in (sync._gate_text(env.a, "a" * 40, "b" * 40, ["rules/r.md"]),
+                     sync._refused_text(["CLAUDE.md"]),
+                     sync._blocked_text([("notes/x.md", "secret")]),
+                     sync._unscanned_text()):
+            self.assertTrue(sync.is_remote_notice(text), text)
+        for text in ("not committed: notes/a.md: a secret-like line", "sync: stopped early (time budget)", ""):
+            self.assertFalse(sync.is_remote_notice(text), text)
+
+    def test_gate_then_approval_then_merge(self):
+        env = self.fresh()
+        env.b_push("rules/r.md", "changed\n")
+        r = sync.sync(env.a, "s1")
+        self.assertTrue(r.noticed)
+        self.assertTrue(sync.is_remote_notice(r.notice))
+        self.assertIn(r.notice, r.messages)
+        r = sync.sync(env.a, "s1", quick=True)                  # a quick run with nothing to push stays offline:
+        self.assertFalse(r.noticed)                             # it examined nothing, so it settles nothing
+        self.assertEqual(r.messages, [])
+        sync.approve_remote(env.a, env.origin_sha())
+        r = sync.sync(env.a, "s1")
+        self.assertTrue(r.merged)
+        self.assertTrue(r.noticed)
+        self.assertEqual(r.notice, "")
+        r = sync.sync(env.a, "s1")                              # nothing new on the remote: examined, nothing waits
+        self.assertTrue(r.noticed)
+        self.assertEqual(r.notice, "")
+
+    def test_an_unscanned_remote_is_not_an_examined_one(self):
+        env = self.fresh()
+        env.b_push("notes/fromb.md", "hi\n")
+        real = sync._decide
+        with mock.patch.object(sync, "_decide", lambda *a, **k: sync._unscanned_text()):
+            r = sync.sync(env.a, "s1")
+        self.assertEqual(r.notice, sync._unscanned_text())
+        self.assertFalse(r.noticed)
+        self.assertTrue(real)
+
+
 if __name__ == "__main__":
     unittest.main()

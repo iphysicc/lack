@@ -971,5 +971,95 @@ class InstallSkillsConfigTests(unittest.TestCase):
                 self.assertTrue((td / "mine" / "deploy" / "SKILL.md").is_file())
 
 
+class LackCommandTests(ApplyBase):
+    """`lack setup --apply` puts a `lack` command into a personal bin directory that is already on PATH."""
+
+    def bin_on_path(self, rel=".local/bin", on_path=True):
+        d = self.home / rel
+        d.mkdir(parents=True)
+        if on_path:
+            p = mock.patch.dict(os.environ, {"PATH": str(d) + os.pathsep + os.environ.get("PATH", "")})
+            p.start()
+            self.addCleanup(p.stop)
+        return d
+
+    def test_no_bin_directory_on_path_changes_nothing_and_says_nothing(self):
+        self.bin_on_path(on_path=False)
+        msgs = self.apply()
+        self.assertFalse([m for m in msgs if m.startswith("command:")])
+        self.assertFalse((self.home / ".local" / "bin" / "lack").exists())
+        self.assertEqual(self.doctor(), [])
+
+    def test_apply_installs_a_regular_executable_file_that_runs_the_launcher(self):
+        d = self.bin_on_path()
+        msgs = self.apply()
+        f = d / "lack"
+        self.assertIn("command: installed %s" % f, " ".join(msgs))
+        self.assertTrue(f.is_file() and not f.is_symlink())
+        self.assertEqual(f.read_text(encoding="utf-8"), setup.command_text(self.brain))
+        self.assertIn('exec sh "$HOME/lack/engine/lack" "$@"', f.read_text(encoding="utf-8"))
+        if os.name != "nt":
+            self.assertTrue(os.access(str(f), os.X_OK))
+        self.assertEqual(self.doctor(), [])
+        self.assertFalse([m for m in self.apply() if m.startswith("command:")])      # second run: nothing to do
+
+    def test_the_installed_command_passes_its_arguments_to_the_launcher(self):
+        d = self.bin_on_path()
+        self.apply()
+        (self.root / "engine" / "lack").write_text('echo "launcher got: $*"\n', encoding="utf-8")
+        out = subprocess.run(["sh", str(d / "lack"), "approve", "remote", "abc"], capture_output=True, text=True,
+                             env=dict(os.environ, HOME=str(self.home)))
+        self.assertEqual(out.stdout.strip(), "launcher got: approve remote abc")
+
+    def test_second_choice_directory_is_used_when_the_first_is_not_on_path(self):
+        self.bin_on_path(".local/bin", on_path=False)
+        d = self.bin_on_path("bin")
+        self.apply()
+        self.assertTrue((d / "lack").is_file())
+        self.assertFalse((self.home / ".local" / "bin" / "lack").exists())
+
+    def test_a_foreign_file_is_never_overwritten_or_removed(self):
+        d = self.bin_on_path()
+        (d / "lack").write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
+        msgs = self.apply()
+        self.assertIn("was not written by lack setup; left unchanged", " ".join(msgs))
+        self.assertEqual((d / "lack").read_text(encoding="utf-8"), "#!/bin/sh\necho mine\n")
+        self.assertEqual(self.doctor(), [])
+        self.revert()
+        self.assertEqual((d / "lack").read_text(encoding="utf-8"), "#!/bin/sh\necho mine\n")
+
+    def test_a_symlink_is_treated_as_foreign(self):
+        d = self.bin_on_path()
+        target = self.tmp / "elsewhere"
+        target.write_text(setup.command_text(self.brain), encoding="utf-8")
+        symlink_or_skip(self, str(target), str(d / "lack"))
+        self.assertIn("left unchanged", " ".join(self.apply()))
+        self.assertTrue((d / "lack").is_symlink())
+
+    def test_doctor_reports_a_missing_or_outdated_command_and_apply_fixes_it(self):
+        d = self.bin_on_path()
+        self.apply()
+        (d / "lack").unlink()
+        self.assertIn("the lack command is not installed in %s" % d, " ".join(self.doctor()))
+        self.apply()
+        self.assertEqual(self.doctor(), [])
+        (d / "lack").write_text(setup.command_text(self.brain).replace("$HOME/lack", "$HOME/old-brain"), encoding="utf-8")
+        self.assertIn("the lack command is outdated", " ".join(self.doctor()))
+        self.assertIn("command: installed", " ".join(self.apply()))
+        self.assertEqual((d / "lack").read_text(encoding="utf-8"), setup.command_text(self.brain))
+
+    def test_revert_removes_the_command_it_installed(self):
+        d = self.bin_on_path()
+        self.apply()
+        self.assertIn("command: removed %s" % (d / "lack"), " ".join(self.revert()))
+        self.assertFalse((d / "lack").exists())
+
+    def test_a_refused_apply_installs_nothing(self):
+        d = self.bin_on_path()
+        self.settings.write_text("{not json", encoding="utf-8")
+        self.assertIn("nothing changed", " ".join(self.apply()))
+        self.assertFalse((d / "lack").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

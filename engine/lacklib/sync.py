@@ -70,6 +70,7 @@ class SyncResult:
     merged: bool = False
     pushed: bool = False
     notice: str = ""                                    # gate/refused notice for the fetched remote, as computed in this run
+    noticed: bool = False                               # this run examined the fetched remote: `notice` is its whole state
 
 
 class _Stop(Exception):
@@ -445,6 +446,22 @@ def _approved(brain: core.Brain, target: str) -> bool:
     return False
 
 
+# How every message about the state of the remote starts. That state changes (an approval, a merge, a
+# cleaned history), so a stored copy of such a message goes stale; `is_remote_notice` lets the hooks drop it
+# once a run has examined the remote again.
+_REMOTE_NOTICE_STARTS = (
+    "Remote changes to gated files wait for the owner's approval:",
+    "Remote carries paths the brain never accepts:",
+    "Remote adds blocked content in ",
+    "Remote changes cannot be compared with HEAD",
+    "sync: the remote's new commits could not be scanned in time",
+)
+
+
+def is_remote_notice(line: str) -> bool:
+    return str(line).lstrip().startswith(_REMOTE_NOTICE_STARTS)
+
+
 def _refused_text(refused: List[str]) -> str:
     return ("Remote carries paths the brain never accepts: %s. Nothing was merged. Tell the owner to check the "
             "GitHub account; do not approve or merge by hand." % _names(refused))
@@ -537,6 +554,12 @@ def _choose(brain: core.Brain, session: str, entries) -> Tuple[List[str], List[s
     session claims and that has not changed since the session's last traced write is taken at once;
     a path another live session claims is held back; every other path (unclaimed, claimed by
     both, or changed after this session's last write) is taken when settled.
+
+    Another session's claim holds a path back only while that session's traced write is still the
+    newest change to the file. Once someone else has changed it afterwards the path falls to the
+    settle rule. Without this a session that ended without its session-end hook (a killed process,
+    a harness with no such hook) would keep every file it ever wrote from being committed after a
+    later edit, for as long as its trace looks live.
     """
     last: Dict[str, int] = {}
     if session:
@@ -544,7 +567,10 @@ def _choose(brain: core.Brain, session: str, entries) -> Tuple[List[str], List[s
             if kind == "write":
                 k = _fold(val)
                 last[k] = max(last.get(k, 0), ts)
-    others = {_fold(x) for x in core.claimed_by_others(brain, session)}
+    others: Dict[str, int] = {}
+    for rel, ts in core.claims_by_others(brain, session).items():
+        k = _fold(rel)
+        others[k] = max(others.get(k, 0), ts)
     now = time.time()
     chosen: List[str] = []
     unmerged: List[str] = []
@@ -566,7 +592,7 @@ def _choose(brain: core.Brain, session: str, entries) -> Tuple[List[str], List[s
             mine, theirs = k in last, k in others
             if mine and not theirs and _covered(brain, p, last[k]):
                 continue
-            if theirs and not mine:
+            if theirs and not mine and _covered(brain, p, others[k]):
                 ok = False
                 break
             if not _settled(brain, p, now):       # unclaimed, claimed by both, or written by someone else since
@@ -1094,6 +1120,8 @@ def sync(brain: core.Brain, session: str = "", quick: bool = False, budget: Opti
             pass
         res.messages.append("sync failed (%s: %s); local commits are untouched. Run: lack sync"
                             % (type(e).__name__, _clean(" ".join(str(e).split()), 150)))
+    # An unscanned remote is not an examined one: what an earlier run found may still be true.
+    res.noticed = run.noticed and res.notice != _unscanned_text()
     return res
 
 

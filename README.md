@@ -48,7 +48,7 @@ Needs git, Python 3.8+ and `timeout` (GNU coreutils). CI runs Linux (Python 3.10
    sh ~/lack/engine/lack skills
    sh ~/lack/engine/lack setup --check
    ```
-   `setup --apply` backs up `~/.claude/settings.json` and `~/.claude/CLAUDE.md`, then merges in the hooks and the `@` imports for your rules. Every other setting is kept. Before writing anything it runs the guard on two probe commands and stops if the guard wouldn't work on this machine. `lack setup --revert` restores both files exactly. `lack setup` on its own prints the fragment if you'd rather merge it by hand.
+   `setup --apply` backs up `~/.claude/settings.json` and `~/.claude/CLAUDE.md`, then merges in the hooks and the `@` imports for your rules. Every other setting is kept. Before writing anything it runs the guard on two probe commands and stops if the guard wouldn't work on this machine. When `~/.local/bin` or `~/bin` is already on your PATH, it also installs a small `lack` command there, so the commands the engine's messages name (`lack sync`, `lack approve remote <sha>`) run as written; an existing `lack` file it didn't write is left alone. `lack setup --revert` restores both files exactly and removes that command. `lack setup` on its own prints the fragment if you'd rather merge it by hand.
 4. Push what `init` committed: `sh ~/lack/engine/lack sync`. Start a new session. The guard is live if `lack-guard-probe` is blocked and `echo ok` passes.
 
 On a second machine, clone the same private repo to `~/lack` and run steps 3 and 4. Skip `init`: your rules are already in the repo.

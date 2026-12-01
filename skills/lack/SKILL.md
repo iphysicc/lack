@@ -5,7 +5,7 @@ description: "How to read and write the brain (~/lack): where each kind of fact 
 
 # Writing to the brain (`~/lack`)
 
-The engine (`sh ~/lack/engine/lack <command>`, below just `lack`) lints every edit, regenerates the index and commits your files. This skill covers what it cannot check: what deserves saving and where it goes.
+The engine (`sh ~/lack/engine/lack <command>`, below just `lack`; `lack setup --apply` installs that short command when a personal bin directory is on PATH) lints every edit, regenerates the index and commits your files. This skill covers what it cannot check: what deserves saving and where it goes.
 
 ## Where a fact goes (one place only)
 | Kind | Place | Loaded |
@@ -72,7 +72,7 @@ What was decided, why, and what would reopen it.
 - `lack check` lints the whole brain; a hook runs the fast form after each edit and reports findings to you. Fix them before finishing.
 - `lack index` rebuilds `MEMORY.md`. Hooks do this for you.
 - `lack decisions <area>` lists an area's active and rejected decisions.
-- `lack sync` commits and pushes. The stop hook commits only the files your session wrote; files changed through Bash, or by the owner in Obsidian, are committed once they have been still for two minutes.
+- `lack sync` commits and pushes. The stop hook commits only the files your session wrote; files changed through Bash, or by the owner in Obsidian, are committed once they have been still for two minutes. A file another live session wrote is left to that session, until someone else changes it afterwards.
 - `lack usage` shows which notes and skills are read. A note nobody reads is a candidate for merging or deletion, after you check why.
 - `lack corrections` lists moments in past sessions where the owner corrected the agent. They are candidates for rules: propose, never write from the list alone.
 - `lack skilltest <skill>` starts real isolated sessions with the prompts in `skills/<skill>/triggers.json` and reports whether the skill loaded. Run it after changing a skill's `description`.

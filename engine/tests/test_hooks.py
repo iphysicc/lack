@@ -897,5 +897,70 @@ class GatedNoticeFreePathTests(Base):
         self.assertNotIn(hooks.WRITE_REMINDER, again)
 
 
+class StaleRemoteNotices(Base):
+    """A stored gate notice must not outlive the gate: seen live, an approved and merged change was announced
+    again by the copy the stop hook had stored before the approval."""
+
+    GATE = ("Remote changes to gated files wait for the owner's approval: `engine/x.py`. Show them: git -C /b diff "
+            "HEAD...abc ; after they approve: lack approve remote abc ; then: lack sync .")
+
+    def pending(self):
+        p = self.root / ".local" / "pending-messages"
+        return p.read_text(encoding="utf-8") if p.exists() else None
+
+    def store(self, text):
+        self.brain.ensure_local()
+        (self.root / ".local" / "pending-messages").write_text(text, encoding="utf-8")
+
+    def stop(self, **kw):
+        from lacklib.sync import SyncResult
+        with mock.patch("lacklib.sync.sync", return_value=SyncResult(**kw)):
+            return hooks.handle(self.brain, self.ev("stop"))
+
+    def test_stop_drops_the_stored_notice_once_the_remote_was_examined(self):
+        self.store("not committed: notes/a.md: x\n" + self.GATE + "\n")
+        self.stop(noticed=True)
+        self.assertEqual(self.pending(), "not committed: notes/a.md: x\n")
+
+    def test_a_file_holding_only_the_stale_notice_is_removed(self):
+        self.store(self.GATE + "\n")
+        self.stop(noticed=True)
+        self.assertIsNone(self.pending())
+
+    def test_a_gate_that_still_waits_is_stored_again_in_its_current_form(self):
+        current = self.GATE.replace("abc", "def")
+        self.store(self.GATE + "\n")
+        self.stop(noticed=True, notice=current, messages=[current])
+        self.assertEqual(self.pending(), current + "\n")
+
+    def test_a_run_that_did_not_examine_the_remote_keeps_the_stored_notice(self):
+        self.store(self.GATE + "\n")
+        self.stop(noticed=False)
+        self.assertEqual(self.pending(), self.GATE + "\n")
+
+    def test_session_start_does_not_repeat_an_approved_gate(self):
+        from lacklib.sync import SyncResult
+        self.store("keep me\n" + self.GATE + "\n")
+        with mock.patch("lacklib.sync.sync", return_value=SyncResult(noticed=True)):
+            out = hooks.handle(self.brain, self.ev("session-start", source="startup"))
+        self.assertIn("keep me", out.context)
+        self.assertNotIn("lack approve remote", out.context)
+
+    def test_session_start_shows_a_waiting_gate_exactly_once(self):
+        from lacklib.sync import SyncResult
+        self.store(self.GATE + "\n")
+        res = SyncResult(noticed=True, notice=self.GATE, messages=[self.GATE])
+        with mock.patch("lacklib.sync.sync", return_value=res):
+            out = hooks.handle(self.brain, self.ev("session-start", source="startup"))
+        self.assertEqual(out.context.count("lack approve remote abc"), 1)
+
+    def test_session_start_keeps_the_stored_notice_when_the_remote_was_not_examined(self):
+        from lacklib.sync import SyncResult
+        self.store(self.GATE + "\n")
+        with mock.patch("lacklib.sync.sync", return_value=SyncResult(noticed=False)):
+            out = hooks.handle(self.brain, self.ev("session-start", source="startup"))
+        self.assertEqual(out.context.count("lack approve remote abc"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

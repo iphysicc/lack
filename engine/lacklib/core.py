@@ -525,6 +525,16 @@ def claimed_by_others(brain: Brain, session: str) -> Set[str]:
     return out
 
 
+def claims_by_others(brain: Brain, session: str) -> Dict[str, int]:
+    """Brain-relative file -> time of the latest traced write by any other live session."""
+    out: Dict[str, int] = {}
+    for s in live_sessions(brain, exclude=session):
+        for ts, kind, val in read_trace(brain, s):
+            if kind == "write" and ts > out.get(val, 0):
+                out[val] = ts
+    return out
+
+
 def end_session(brain: Brain, session: str) -> None:
     if session:
         with contextlib.suppress(OSError):
