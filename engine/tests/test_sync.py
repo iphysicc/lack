@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from lacklib import core, sync
+from tests import symlink_or_skip
 
 _ENV_KEYS = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")
 _saved_env = {}
@@ -1468,7 +1469,7 @@ class RulesReviewNoDiff(EnvCase):
     def test_symlink_in_rules_changes_the_hash_and_is_listed(self):
         env = self.fresh()
         sync.rules_review_pending(env.a)
-        os.symlink("../notes/n.md", str(env.a.abs("rules/style.md")))
+        symlink_or_skip(self, "../notes/n.md", str(env.a.abs("rules/style.md")))
         self.assertTrue(sync.rules_review_pending(env.a))
         out = sync.rules_review_diff(env.a)
         self.assertIn("rules/style.md (symlink -> ../notes/n.md)", out)
@@ -1674,7 +1675,7 @@ class OutgoingRefusedPaths(EnvCase):
 
     def test_symlink_and_instruction_file_names_are_refused_too(self):
         env = self.fresh()
-        os.symlink("/etc/hostname", str(env.a.abs("notes/link.md")))
+        symlink_or_skip(self, "/etc/hostname", str(env.a.abs("notes/link.md")))
         git(env.a.root, "add", "-f", "notes/link.md")
         git(env.a.root, "commit", "-q", "-m", "link")
         r = sync.sync(env.a, "s1")

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from lacklib import core, setup
+from tests import symlink_or_skip
 
 REAL_GUARD = Path(__file__).resolve().parent.parent / "guard" / "bash-guard.py"
 SENTINEL = "# bash-guard: end of file"
@@ -593,7 +594,7 @@ class ApplyRevertTests(ApplyBase):
         self.settings.unlink()
         real = self.tmp / "real-settings.json"
         real.write_text("{}\n", encoding="utf-8")
-        os.symlink(str(real), str(self.settings))
+        symlink_or_skip(self, str(real), str(self.settings))
         msgs = self.apply()
         self.assertIn("symlink", msgs[0])
         self.assertEqual(real.read_text(encoding="utf-8"), "{}\n")

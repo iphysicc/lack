@@ -35,6 +35,8 @@ jobs:
           git --version
           command -v timeout && timeout --version | head -1
       - name: Engine tests
+        env:
+          LACK_REQUIRE_SYMLINKS: "1"
         run: python -m unittest discover -s engine/tests -t engine
       - name: Guard tests
         if: always()
