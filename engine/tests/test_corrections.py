@@ -21,6 +21,15 @@ def user_line(content, days_ago=0.0, hours_ago=0.0, **extra):
     return json.dumps(d, ensure_ascii=False)
 
 
+def tool_line(path, name="Edit", hours_ago=0.0, **extra):
+    d = {"type": "assistant", "isSidechain": False, "timestamp": iso(hours_ago=hours_ago),
+         "message": {"role": "assistant", "content": [
+             {"type": "text", "text": "ok"},
+             {"type": "tool_use", "id": "t1", "name": name, "input": {"file_path": str(path), "old_string": "a"}}]}}
+    d.update(extra)
+    return json.dumps(d)
+
+
 class CorrectionsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -205,6 +214,87 @@ class CorrectionsTests(unittest.TestCase):
         corrections.report(self.brain, projects_dir=self.projects)
         self.assertEqual(before, (p.read_bytes(), sorted(x.name for x in self.projects.rglob("*"))))
         self.assertFalse(self.brain.local.exists())
+
+
+class RecordedTests(unittest.TestCase):
+    setUp = CorrectionsTests.setUp
+    session = CorrectionsTests.session
+    find = CorrectionsTests.find
+
+    def rule(self, name="x.md"):
+        return self.brain.root / "rules" / name
+
+    def test_rules_write_records_the_message_before_it(self):
+        self.session([user_line("always run the tests first", hours_ago=3), user_line("wrong order", hours_ago=2),
+                      tool_line(self.rule(), hours_ago=1)])
+        got = corrections.recorded(self.brain, projects_dir=self.projects)
+        self.assertEqual([(r.text, r.matched, r.session, r.project) for r in got],
+                         [("wrong order", True, "1a2b3c4d", "-home-x-web")])
+        self.assertRegex(got[0].when, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+        self.session([user_line("please keep it short", hours_ago=2), tool_line(self.rule(), name="Write", hours_ago=1)],
+                     name="2a2b3c4d-0000-0000-0000-000000000000")
+        got = corrections.recorded(self.brain, projects_dir=self.projects)
+        self.assertEqual([(r.text, r.matched) for r in got], [("wrong order", True), ("please keep it short", False)])
+
+    def test_non_rules_paths_and_other_roots_are_not_recorded(self):
+        other = self.tmp / "other-brain" / "rules" / "x.md"
+        self.session([user_line("please keep it short", hours_ago=4),
+                      tool_line(self.brain.root / "notes" / "x.md", hours_ago=3),
+                      tool_line(self.brain.root / "rules" / "x.txt", hours_ago=3),
+                      tool_line(other, hours_ago=3),
+                      tool_line("rules/x.md", hours_ago=3),
+                      tool_line(self.rule(), name="Bash", hours_ago=3),
+                      tool_line(self.rule(), isSidechain=True, hours_ago=3)])
+        self.assertEqual(corrections.recorded(self.brain, projects_dir=self.projects), [])
+
+    def test_two_rule_writes_after_one_message_count_once(self):
+        self.session([user_line("please keep it short", hours_ago=3), tool_line(self.rule(), hours_ago=2),
+                      tool_line(self.rule("y.md"), name="MultiEdit", hours_ago=1)])
+        self.assertEqual(len(corrections.recorded(self.brain, projects_dir=self.projects)), 1)
+
+    def test_write_without_human_message_before_it_is_ignored(self):
+        self.session([tool_line(self.rule(), hours_ago=1), user_line("wrong", hours_ago=0)])
+        self.assertEqual(corrections.recorded(self.brain, projects_dir=self.projects), [])
+
+    def test_recorded_message_is_not_an_open_candidate(self):
+        self.session([user_line("wrong order", hours_ago=3), tool_line(self.rule(), hours_ago=2),
+                      user_line("wrong again", hours_ago=1)])
+        self.assertEqual([c.text for c in self.find()], ["wrong again"])
+        self.assertEqual(len(corrections.recorded(self.brain, projects_dir=self.projects)), 1)
+
+    def test_recorded_ignores_the_seen_mark(self):
+        self.session([user_line("please keep it short", hours_ago=3), tool_line(self.rule(), hours_ago=2)])
+        corrections.mark(self.brain)
+        self.assertEqual(len(corrections.recorded(self.brain, projects_dir=self.projects)), 1)
+
+    def test_report_without_recorded_has_no_extra_text(self):
+        self.session([user_line("wrong")])
+        out = corrections.report(self.brain, projects_dir=self.projects)
+        self.assertNotIn("Recorded as rules", out)
+
+    def test_report_all_matched(self):
+        self.session([user_line("wrong order", hours_ago=3), tool_line(self.rule(), hours_ago=2)])
+        out = corrections.report(self.brain, projects_dir=self.projects)
+        self.assertEqual(out.split("\n"), ["No correction candidates in the last 30 days.",
+                                           "Recorded as rules in the last 30 days: 1; the phrase list matches 1 of them."])
+
+    def test_report_lists_unmatched_at_most_ten(self):
+        lines = []
+        for i in range(12):
+            lines += [user_line("please keep it short %d" % i, hours_ago=30 - i), tool_line(self.rule(), hours_ago=29 - i)]
+        lines += [user_line("wrong order", hours_ago=1), tool_line(self.rule(), hours_ago=0.5)]
+        self.session(lines)
+        out = corrections.report(self.brain, projects_dir=self.projects).split("\n")
+        self.assertEqual(out[1], "Recorded as rules in the last 30 days: 13; the phrase list matches 1 of them.")
+        self.assertTrue(out[2].startswith("Not matched (") and '"correction_phrases"' in out[2])
+        self.assertEqual(len(out), 3 + 10)
+        self.assertRegex(out[3], r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 1a2b3c4d \[-home-x-web\]: "please keep it short 11"$')
+
+    def test_config_phrase_makes_it_matched(self):
+        self.brain.ensure_local()
+        (self.brain.local / "config.json").write_text('{"correction_phrases": ["keep it short"]}', encoding="utf-8")
+        self.session([user_line("please keep it short", hours_ago=3), tool_line(self.rule(), hours_ago=2)])
+        self.assertTrue(corrections.recorded(self.brain, projects_dir=self.projects)[0].matched)
 
 
 if __name__ == "__main__":

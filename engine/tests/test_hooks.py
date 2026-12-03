@@ -206,6 +206,56 @@ class PostToolWrite(Base):
         again = self.write_ev("rules/r.md")
         self.assertIn("lack review --ack", again.context)  # not once-only
 
+    # --- stale description nudge
+
+    def commit(self, rel, text):
+        self.write(rel, text)
+        git(self.root, "add", rel)
+        git(self.root, "commit", "-q", "-m", "x")
+
+    def nudge(self, out):
+        return "its description still reads" in out.context
+
+    def test_body_change_with_same_description_nudges_once(self):
+        self.commit("notes/n.md", note_text("n", desc="untested flow"))
+        self.write("notes/n.md", note_text("n", desc="untested flow").replace("body", "body changed"))
+        out = self.write_ev("notes/n.md")
+        self.assertIn('You changed notes/n.md but its description still reads: "untested flow". The index shows '
+                      "only that line: update it if it no longer says what the note answers.", out.context)
+        self.assertFalse(self.nudge(self.write_ev("notes/n.md")))
+        self.assertTrue(self.nudge(self.write_ev("notes/n.md", session="s2")))
+
+    def test_no_session_no_nudge(self):
+        self.commit("notes/n.md", note_text("n"))
+        self.write("notes/n.md", note_text("n").replace("body", "other"))
+        self.assertFalse(self.nudge(self.post("Write", file_path=str(self.root / "notes/n.md"), session="")))
+
+    def test_description_changed_no_nudge(self):
+        self.commit("notes/n.md", note_text("n", desc="old"))
+        self.write("notes/n.md", note_text("n", desc="new").replace("body", "other"))
+        self.assertFalse(self.nudge(self.write_ev("notes/n.md")))
+
+    def test_new_file_no_nudge(self):
+        self.good_note("fresh")
+        self.assertFalse(self.nudge(self.write_ev("notes/fresh.md")))
+
+    def test_frontmatter_only_edit_no_nudge(self):
+        self.commit("notes/n.md", note_text("n"))
+        self.write("notes/n.md", note_text("n", verified="2020-01-01"))
+        self.assertFalse(self.nudge(self.write_ev("notes/n.md")))
+
+    def test_rules_and_decisions_no_nudge(self):
+        for rel in ("rules/r.md", "decisions/d.md"):
+            self.commit(rel, note_text("x", typ="feedback"))
+            self.write(rel, note_text("x", typ="feedback").replace("body", "other"))
+            self.assertFalse(self.nudge(self.write_ev(rel)), rel)
+
+    def test_git_failure_no_nudge(self):
+        self.commit("notes/n.md", note_text("n"))
+        self.write("notes/n.md", note_text("n").replace("body", "other"))
+        with mock.patch.object(core.Brain, "git", side_effect=OSError("boom")):
+            self.assertFalse(self.nudge(self.write_ev("notes/n.md")))
+
     def test_gated_notice_once_per_dir(self):
         self.write("engine/x.py", "x = 1\n")
         self.write("engine/y.py", "y = 1\n")

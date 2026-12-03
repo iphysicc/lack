@@ -48,6 +48,12 @@ STOP_BLOCKED_TAIL = (
 )
 TRUNCATED = "... (truncated; run: lack check)"
 
+DESC_STALE = (
+    'You changed %s but its description still reads: "%s". The index shows only that line: update it if it '
+    "no longer says what the note answers."
+)
+DESC_NOTE_DIRS = frozenset(("notes", "me", "machines"))
+
 POST_TOOL_CAP = 9000
 PARALLEL_WINDOW = 1800
 DEBT_MIN_REPOS = 3
@@ -437,6 +443,30 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
 
 # ---------------------------------------------------------------- post-tool
 
+def _stale_description(brain: core.Brain, ev: core.Event, rel: str, rows: List[Tuple[int, str, str]]) -> str:
+    """One line when a note's body changed against HEAD but its description did not (once per session and
+    file). Any failure means no nudge."""
+    if not ev.session or rel.split("/", 1)[0] not in DESC_NOTE_DIRS or not rel.endswith(".md"):
+        return ""
+    key = "desc:" + rel
+    if _noted(rows, key):
+        return ""
+    try:
+        code, old, _ = brain.git("show", "HEAD:" + rel, timeout=5)
+        if code != 0:
+            return ""                                       # not at HEAD: a new file
+        new_fm, new_body, new_err = core.parse_frontmatter(brain.abs(rel).read_text(encoding="utf-8"))
+        old_fm, old_body, old_err = core.parse_frontmatter(old)
+        desc = new_fm.get("description")
+        if new_err or old_err or not isinstance(desc, str) or not desc or new_body == old_body \
+                or desc != old_fm.get("description"):
+            return ""
+        _note(brain, ev.session, key)
+        return DESC_STALE % (_clean(rel, 200), _clean(desc, 200))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _post_write(brain: core.Brain, ev: core.Event) -> str:
     path = _event_path(ev)
     if not path:
@@ -471,6 +501,9 @@ def _post_write(brain: core.Brain, ev: core.Event) -> str:
             _note(brain, ev.session, key)
             parts.append("%s is gated: the other machine will ask the owner to approve this change before "
                          "merging it. Tell them." % _clean(rel, 200))
+    stale = _stale_description(brain, ev, rel, rows)
+    if stale:
+        parts.append(stale)
     if ev.session and rel in core.claimed_by_others(brain, ev.session):
         parts.append("Another live session also edited %s; re-read it before further edits." % _clean(rel, 200))
     return "\n".join(parts)
