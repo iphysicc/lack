@@ -279,6 +279,8 @@ def _b_recent_notes(brain: core.Brain) -> List[str]:
         rel = line.strip()
         if not rel or not core.visible_on_this_machine(brain, rel):
             continue
+        if not (brain.root / rel).exists():   # added or changed, then deleted within the window
+            continue
         parts = rel.split("/")
         if parts[0] == "skills" and len(parts) > 2:
             name = "skill:" + parts[1]

@@ -273,6 +273,17 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("config", line[0])
         self.assertIn(HEAD, out)
 
+    def test_recent_notes_skip_deleted(self):
+        init_repo(self.b.root)
+        write(self.b, "notes/kept.md", note("kept"))
+        write(self.b, "notes/gone.md", note("gone"))
+        commit_all(self.b.root, "add")
+        (self.b.root / "notes/gone.md").unlink()
+        commit_all(self.b.root, "delete")
+        line = [ln for ln in self.render().splitlines() if ln.startswith("Recent notes")][0]
+        self.assertIn("kept", line)
+        self.assertNotIn("gone", line)
+
     def test_recent_notes_max_six(self):
         init_repo(self.b.root)
         for i in range(9):

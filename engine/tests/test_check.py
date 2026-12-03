@@ -403,7 +403,7 @@ class RepoMapTests(CheckBase):
         self.write(".local/config.json", json.dumps(self.cfg))
 
     def test_size_with_import(self):
-        (self.repo / "CLAUDE.md").write_text("x" * 100 + "\n@AGENTS.md\n@missing.md\n", encoding="utf-8")
+        (self.repo / "CLAUDE.md").write_bytes(b"x" * 100 + b"\n@AGENTS.md\n@missing.md\n")   # bytes: write_text adds CR on Windows
         (self.repo / "AGENTS.md").write_bytes(b"y" * 50)
         self.assertEqual(check.repo_map_size(str(self.repo)), 100 + len("\n@AGENTS.md\n@missing.md\n") + 50)
 
@@ -417,7 +417,7 @@ class RepoMapTests(CheckBase):
 
     def test_import_outside_repo_is_ignored(self):
         (self.root / "other.md").write_bytes(b"z" * 500)
-        (self.repo / "CLAUDE.md").write_text("@../other.md\n", encoding="utf-8")
+        (self.repo / "CLAUDE.md").write_bytes(b"@../other.md\n")
         self.assertEqual(check.repo_map_size(str(self.repo)), len("@../other.md\n"))
 
     def test_over_default_limit_is_flagged(self):
