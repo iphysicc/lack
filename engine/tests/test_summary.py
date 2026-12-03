@@ -323,9 +323,10 @@ class SummaryTests(unittest.TestCase):
         out = self.render()
         self.assertIn("Open items (8, open.md):", out)
         shown = [ln for ln in out.splitlines() if ln.startswith("- 2026")]
-        self.assertEqual(len(shown), 5)
+        self.assertEqual(len(shown), 8)
         self.assertTrue(all(len(s) <= 13 + 140 for s in shown))
-        self.assertNotIn("item6", out)
+        self.assertIn("item8", out)
+        self.assertNotIn("more in open.md", out)
 
     def test_open_items_headline_and_cut(self):
         write(self.b, "open.md", "- 2026-11-01 Renew the domain. It expires soon; call the registrar\n"
@@ -343,6 +344,14 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("Open items (2 here, 1 for other machines, open.md):", out)
         self.assertIn("- 2026-11-01 here one", out)
         self.assertNotIn("elsewhere", out)
+
+    def test_open_items_list_is_capped_with_a_count_of_the_rest(self):
+        write(self.b, "open.md", "".join("- 2026-11-%02d item %d\n" % (n, n) for n in range(1, 12)))
+        block = summary._b_open(self.b)
+        self.assertEqual(block[0], "Open items (11, open.md):")
+        self.assertEqual(len(block), 1 + summary.OPEN_SHOWN + 1)
+        self.assertEqual(block[-1], "+%d more in open.md" % (11 - summary.OPEN_SHOWN))
+        self.assertEqual(block[1], "- 2026-11-01 item 1")
 
     def test_open_items_none_here(self):
         write(self.b, "open.md", "- 2026-11-02 @other elsewhere\n- 2026-11-03 @other2 more\n")

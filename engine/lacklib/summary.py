@@ -327,6 +327,9 @@ def _b_recent_commits(brain: core.Brain) -> List[str]:
     return ["Recent commits:"] + [r[1] for r in rows[:6]]
 
 
+OPEN_SHOWN = 8      # headlines listed; the header carries the full count
+
+
 def _b_open(brain: core.Brain) -> List[str]:
     index = _mod("index")
     items = index.open_items(brain)
@@ -338,7 +341,9 @@ def _b_open(brain: core.Brain) -> List[str]:
         head = "Open items (%d here, %d for other machines, open.md):" % (len(here), other)
     else:
         head = "Open items (%d, open.md):" % len(here)
-    return [head] + ["- %s %s" % (d, _cut(index.open_headline(t), index.OPEN_HEADLINE_MAX)) for d, t in here[:5]]
+    rows = ["- %s %s" % (d, _cut(index.open_headline(t), index.OPEN_HEADLINE_MAX)) for d, t in here[:OPEN_SHOWN]]
+    more = ["+%d more in open.md" % (len(here) - OPEN_SHOWN)] if len(here) > OPEN_SHOWN else []
+    return [head] + rows + more
 
 
 def _b_never_read(brain: core.Brain) -> List[str]:
