@@ -18,6 +18,8 @@ from . import core, index
 CLEAN_MESSAGE = "lack check: clean."
 STALE_DAYS = 60
 OPEN_STALE_DAYS = 30
+REPO_MAP_MAX_BYTES = 18432
+IMPORT_RE = re.compile(r"^@(\S+)$")
 MAX_LINES_SHOWN = 8
 
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -455,13 +457,76 @@ def _check_open(brain: core.Brain, fast: bool, today: datetime.date) -> List[Fin
             f.append(Finding(core.OPEN_FILE, "open-item", (
                 "Line %d is a bullet without a date. Every item must start with `- YYYY-MM-DD ` (use today's date)." % ln)))
             continue
+        _date, host, text_ = index.open_item_parts(line) or ("", None, "")
         d = _parse_date(line[2:12])
+        if host is not None and not brain.abs("machines/" + host).is_dir():
+            f.append(Finding(core.OPEN_FILE, "open-item", (
+                "Line %d has the tag @%s, but there is no machines/%s/ directory. Use a machine's directory name "
+                "under machines/, or drop the tag when the item concerns no single machine." % (ln, host, host))))
+        head = index.open_headline(text_)
+        if len(head) > index.OPEN_HEADLINE_MAX:
+            f.append(Finding(core.OPEN_FILE, "open-headline", (
+                "Line %d: the first sentence is %d characters (max %d). Start the item with one short sentence "
+                "that says what is waiting; put details after it." % (ln, len(head), index.OPEN_HEADLINE_MAX))))
         if d is None:
             f.append(Finding(core.OPEN_FILE, "open-item", "Line %d has an invalid date. Use `- YYYY-MM-DD `." % ln))
+        elif host is not None and host != brain.host:
+            continue       # another machine's item: that machine chases it
         elif not fast and (today - d).days > OPEN_STALE_DAYS:
             f.append(Finding(core.OPEN_FILE, "open-stale", (
                 "Line %d (%s) is %d days old (limit %d). Ask the human, then resolve it or delete the line."
                 % (ln, line[2:12], (today - d).days, OPEN_STALE_DAYS))))
+    return f
+
+
+def repo_map_size(repo: str) -> Optional[int]:
+    """Bytes of a repo's map: CLAUDE.md, else AGENTS.md, plus every file it imports with a line that is only
+    `@<relative path>` (one level deep, relative to the repo root; a missing import counts 0).
+    None when the repo has no map or it cannot be read."""
+    for name in ("CLAUDE.md", "AGENTS.md"):
+        main = os.path.join(repo, name)
+        if os.path.isfile(main):
+            break
+    else:
+        return None
+    try:
+        with open(main, "rb") as fh:
+            raw = fh.read()
+        total = len(raw)
+        seen = {os.path.realpath(main)}
+        for line in raw.decode("utf-8", errors="replace").split("\n"):
+            m = IMPORT_RE.match(line.rstrip("\r"))
+            if not m or os.path.isabs(m.group(1)):
+                continue
+            rel = os.path.normpath(m.group(1))
+            target = os.path.join(repo, rel)
+            real = os.path.realpath(target)
+            if rel.split(os.sep)[0] == ".." or real in seen or not os.path.isfile(target):
+                continue
+            seen.add(real)
+            total += os.path.getsize(target)
+        return total
+    except OSError:
+        return None
+
+
+def _check_repo_maps(cfg: dict) -> List[Finding]:
+    repos = cfg.get("repos")
+    if not isinstance(repos, list):
+        return []
+    limit = cfg.get("repo_map_max_bytes")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        limit = REPO_MAP_MAX_BYTES
+    f: List[Finding] = []
+    for entry in repos:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        written = entry.partition("|")[0].strip()
+        size = repo_map_size(os.path.expanduser(written))
+        if size is not None and size > limit:
+            f.append(Finding(written, "repo-map-size", (
+                "The repo map is %d bytes (max %d). Remove stale lines or move detail into the code it describes."
+                % (size, limit))))
     return f
 
 
@@ -542,6 +607,8 @@ def _check(brain: core.Brain, fast: bool, only: Optional[Iterable[str]]) -> List
         out.extend(scan_blocking(rel, text))
     if want(core.OPEN_FILE):
         out.extend(_check_open(brain, fast, today))
+    if not fast and only_set is None:
+        out.extend(_check_repo_maps(cfg))
 
     if want(core.INDEX_FILE):
         rendered = index.render_from_notes(brain, notes)

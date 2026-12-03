@@ -16,7 +16,7 @@ The engine (`sh ~/lack/engine/lack <command>`, below just `lack`; `lack setup --
 | Current state of a product or infra topic | `notes/<area>.md`, one per area | via the index |
 | A decision or a rejected idea | `decisions/YYYY-MM-DD-slug.md`, one per file | shown when its area's note is read |
 | The owner: profile, taste, preferences | `me/*.md` | via the index |
-| Something waiting on the owner | `open.md`, `- YYYY-MM-DD text` | session summary |
+| Something waiting on the owner | `open.md`, `- YYYY-MM-DD [@host] text`; one short first sentence (the summary shows only it); `@host` for one machine | session summary |
 | Facts about one machine | `machines/<host>/*.md` | index on that machine only |
 | How code in one repo connects | `<repo>/CLAUDE.md` | in that repo |
 

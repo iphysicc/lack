@@ -329,15 +329,16 @@ def _b_recent_commits(brain: core.Brain) -> List[str]:
 
 def _b_open(brain: core.Brain) -> List[str]:
     index = _mod("index")
-    n = index.count_open_items(brain)
-    if n <= 0:
-        return []
-    try:
-        text = brain.abs(core.OPEN_FILE).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return []
-    items = [ln.rstrip("\r") for ln in text.split("\n") if index.OPEN_ITEM_RE.match(ln.rstrip("\r"))]   # "\n" only: never splitlines()
-    return ["Open items (%d, open.md):" % n] + [_cut(i, 110) for i in items[:5]]
+    items = index.open_items(brain)
+    here = [(d, t) for d, host, t in items if host is None or host == brain.host]
+    other = len(items) - len(here)
+    if not here:
+        return ["Open items: none here, %d for other machines (open.md)" % other] if other else []
+    if other:
+        head = "Open items (%d here, %d for other machines, open.md):" % (len(here), other)
+    else:
+        head = "Open items (%d, open.md):" % len(here)
+    return [head] + ["- %s %s" % (d, _cut(index.open_headline(t), index.OPEN_HEADLINE_MAX)) for d, t in here[:5]]
 
 
 def _b_never_read(brain: core.Brain) -> List[str]:

@@ -23,7 +23,7 @@ The folder is also an Obsidian vault, so you can read it like a wiki.
 | `decisions/` | One decision or rejected idea per file | free |
 | `me/` | You: profile, preferences, taste | free |
 | `machines/<host>/` | Notes that belong to one machine | free |
-| `open.md` | Items waiting on you | free |
+| `open.md` | Items waiting on you, `- YYYY-MM-DD [@host] text` (the optional `@host` shows it on that machine only) | free |
 | `MEMORY.md` | Generated index | not tracked |
 | `.local/` | Machine state and config | not tracked |
 
@@ -70,7 +70,8 @@ The hooks still run as your user: session start installs the brain's skills into
 | `allowed_words` | Words the English-only lint skips, such as names (`lack init` adds non-ASCII owner and assistant names). |
 | `upstream_check`, `upstream` | Daily check for engine updates (default on) and the repo it checks (default this one). |
 | `correction_phrases` | Extra phrases for `lack corrections`, in any language, e.g. `["nein", "falsch"]`. |
-| `repos` | Repos whose recent commits appear in the session-start summary. |
+| `repos` | Repos whose recent commits appear in the session-start summary, and whose repo map `lack check` measures. |
+| `repo_map_max_bytes` | Size limit for a configured repo's `CLAUDE.md` (else `AGENTS.md`) plus the files it imports with `@path` lines; `lack check` reports a larger map as `repo-map-size` (default 18432). |
 | `monitor_file`, `monitor_silent` | A status file the summary shows (for example from your own server monitor). |
 | `check_paths`, `path_ignore` | Have `lack check` report `~/` paths in notes that no longer exist. |
 | `skills_target`, `skills_link_dir`, `skills_link_exclude` | Where `lack skills` installs the brain's skills. |

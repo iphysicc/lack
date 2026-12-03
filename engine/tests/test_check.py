@@ -361,9 +361,108 @@ class OpenTests(CheckBase):
         self.assertFlags("open-stale", "open.md")
         self.assertNotFlags("open-stale", fast=True)
 
+    def test_unknown_machine_tag(self):
+        self.write("open.md", "- 2026-11-29 @ghost do it\n- 2026-11-29 @alpha ok\n")
+        self.write("machines/alpha/x.md", fm("x", extra="verified: %s\n" % TODAY))
+        fs = [f for f in self.run_check() if f.code == "open-item"]
+        self.assertEqual(len(fs), 1)
+        self.assertIn("Line 1", fs[0].message)
+        self.assertIn("@ghost", fs[0].message)
+        self.assertIn("drop the tag", fs[0].message)
+
+    def test_stale_item_for_another_machine_is_not_flagged(self):
+        self.write("machines/beta/x.md", fm("x", extra="verified: %s\n" % TODAY))
+        self.write("open.md", "- 2026-10-01 @beta old thing\n")
+        self.assertNotFlags("open-stale")
+        self.write("machines/alpha/x.md", fm("x", extra="verified: %s\n" % TODAY))
+        self.write("open.md", "- 2026-10-01 @alpha old thing\n")
+        self.assertFlags("open-stale", "open.md")
+
+    def test_long_headline(self):
+        self.write("open.md", "- 2026-11-29 " + "x" * 141 + "\n- 2026-11-29 " + "y" * 140 + ". " + "z" * 300 + "\n")
+        for fast in (False, True):
+            fs = [f for f in self.run_check(fast=fast) if f.code == "open-headline"]
+            self.assertEqual(len(fs), 1)
+            self.assertIn("Line 1: the first sentence is 141 characters (max 140)", fs[0].message)
+
     def test_thirty_days_exactly_is_not_stale(self):
         self.write("open.md", "- 2026-10-31 thing\n")
         self.assertNotFlags("open-stale")
+
+
+class RepoMapTests(CheckBase):
+    def setUp(self):
+        super().setUp()
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.cfg = {}
+
+    def config(self, **kw):
+        import json
+        self.cfg = dict({"repos": [str(self.repo)]}, **kw)
+        self.write(".local/config.json", json.dumps(self.cfg))
+
+    def test_size_with_import(self):
+        (self.repo / "CLAUDE.md").write_text("x" * 100 + "\n@AGENTS.md\n@missing.md\n", encoding="utf-8")
+        (self.repo / "AGENTS.md").write_bytes(b"y" * 50)
+        self.assertEqual(check.repo_map_size(str(self.repo)), 100 + len("\n@AGENTS.md\n@missing.md\n") + 50)
+
+    def test_only_agents_md(self):
+        (self.repo / "AGENTS.md").write_bytes(b"y" * 70)
+        self.assertEqual(check.repo_map_size(str(self.repo)), 70)
+
+    def test_no_map_or_no_repo(self):
+        self.assertIsNone(check.repo_map_size(str(self.repo)))
+        self.assertIsNone(check.repo_map_size(str(self.root / "nope")))
+
+    def test_import_outside_repo_is_ignored(self):
+        (self.root / "other.md").write_bytes(b"z" * 500)
+        (self.repo / "CLAUDE.md").write_text("@../other.md\n", encoding="utf-8")
+        self.assertEqual(check.repo_map_size(str(self.repo)), len("@../other.md\n"))
+
+    def test_over_default_limit_is_flagged(self):
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 18000 + b"\n@AGENTS.md\n")
+        (self.repo / "AGENTS.md").write_bytes(b"b" * 1000)
+        self.config()
+        fs = [f for f in self.run_check() if f.code == "repo-map-size"]
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0].rel, str(self.repo))
+        self.assertIn("The repo map is 19012 bytes (max 18432).", fs[0].message)
+        self.assertIn(str(self.repo), check.format_findings(fs))
+
+    def test_under_limit_is_clean(self):
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 18432)
+        self.config()
+        self.assertNotFlags("repo-map-size")
+
+    def test_custom_limit(self):
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 200)
+        self.config(repo_map_max_bytes=100)
+        self.assertFlags("repo-map-size")
+        self.config(repo_map_max_bytes=300)
+        self.assertNotFlags("repo-map-size")
+
+    def test_bad_limit_falls_back_to_default(self):
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 200)
+        for bad in (0, -5, "100", 1.5, True, None):
+            self.config(repo_map_max_bytes=bad)
+            self.assertNotFlags("repo-map-size")
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 20000)
+        self.config(repo_map_max_bytes="100")
+        self.assertFlags("repo-map-size")
+
+    def test_missing_repo_and_label_form(self):
+        import json
+        self.write(".local/config.json", json.dumps({"repos": [str(self.root / "nope"), 5, str(self.repo) + "|label"]}))
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 20000)
+        fs = [f for f in self.run_check() if f.code == "repo-map-size"]
+        self.assertEqual([f.rel for f in fs], [str(self.repo)])
+
+    def test_fast_mode_skips(self):
+        (self.repo / "CLAUDE.md").write_bytes(b"a" * 20000)
+        self.config()
+        self.assertFlags("repo-map-size")
+        self.assertNotFlags("repo-map-size", fast=True)
 
 
 class ScanBlockingTests(unittest.TestCase):

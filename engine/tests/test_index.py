@@ -71,6 +71,13 @@ class RenderIndexTests(IndexBase):
         self.assertIn("## Decisions\n1 active, 1 rejected. Per area: global 2.", out)
         self.assertIn("## Open items\n2 in open.md.", out)
 
+    def test_open_count_counts_items_here_and_mentions_others(self):
+        self.write("open.md", "- 2026-11-01 one\n- 2026-11-02 @alpha two\n- 2026-11-03 @beta three\n")
+        self.assertIn("## Open items\n2 in open.md (+1 for other machines).", index.render_index(self.brain))
+        self.assertEqual(index.count_open_items(self.brain), 2)
+        self.write("open.md", "- 2026-11-03 @beta three\n")
+        self.assertIn("## Open items\n0 in open.md (+1 for other machines).", index.render_index(self.brain))
+
     def test_deterministic(self):
         self.note("notes/a.md", "a")
         self.note("notes/b.md", "b")
@@ -266,6 +273,30 @@ class CoreRobustnessTests(unittest.TestCase):
         self.assertEqual(core.safe_text("a\nb\x07`c"), "`a?b?'c`")
         self.assertEqual(core.safe_text("x" * 200), "`" + "x" * 77 + "...`")
         self.assertEqual(core.safe_text("ok", quote=False), "ok")
+
+
+class OpenParsingTests(unittest.TestCase):
+    def test_untagged(self):
+        self.assertEqual(index.open_item_parts("- 2026-11-01 do it"), ("2026-11-01", None, "do it"))
+
+    def test_tagged(self):
+        self.assertEqual(index.open_item_parts("- 2026-11-01 @my-host_1 do it"), ("2026-11-01", "my-host_1", "do it"))
+
+    def test_tag_like_text_later_is_not_a_tag(self):
+        self.assertEqual(index.open_item_parts("- 2026-11-01 ask @bob now"), ("2026-11-01", None, "ask @bob now"))
+        self.assertEqual(index.open_item_parts("- 2026-11-01 @bad.tag x"), ("2026-11-01", None, "@bad.tag x"))
+
+    def test_crlf_and_non_items(self):
+        self.assertEqual(index.open_item_parts("- 2026-11-01 @a x\r"), ("2026-11-01", "a", "x"))
+        self.assertIsNone(index.open_item_parts("- no date"))
+        self.assertIsNone(index.open_item_parts("  - 2026-11-01 nested"))
+
+    def test_headline(self):
+        self.assertEqual(index.open_headline("Renew it. More."), "Renew it")
+        self.assertEqual(index.open_headline("Renew it; more. x"), "Renew it")
+        self.assertEqual(index.open_headline("Only one sentence."), "Only one sentence")
+        self.assertEqual(index.open_headline("No end"), "No end")
+        self.assertEqual(index.open_headline("v1.2 is out. Then"), "v1.2 is out")
 
 
 if __name__ == "__main__":

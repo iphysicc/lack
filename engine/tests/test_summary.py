@@ -324,8 +324,35 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("Open items (8, open.md):", out)
         shown = [ln for ln in out.splitlines() if ln.startswith("- 2026")]
         self.assertEqual(len(shown), 5)
-        self.assertTrue(all(len(s) <= 110 for s in shown))
+        self.assertTrue(all(len(s) <= 13 + 140 for s in shown))
         self.assertNotIn("item6", out)
+
+    def test_open_items_headline_and_cut(self):
+        write(self.b, "open.md", "- 2026-11-01 Renew the domain. It expires soon; call the registrar\n"
+              "- 2026-11-02 Pay the bill; details follow\n- 2026-11-03 " + "z" * 200 + "\n")
+        out = self.render()
+        self.assertIn("\n- 2026-11-01 Renew the domain\n", out)
+        self.assertIn("\n- 2026-11-02 Pay the bill\n", out)
+        self.assertNotIn("expires", out)
+        long_line = [ln for ln in out.split("\n") if ln.startswith("- 2026-11-03")][0]
+        self.assertEqual(len(long_line), len("- 2026-11-03 ") + 140)
+
+    def test_open_items_other_machines(self):
+        write(self.b, "open.md", "- 2026-11-01 @vps here one\n- 2026-11-02 @other elsewhere\n- 2026-11-03 everyone\n")
+        out = self.render()
+        self.assertIn("Open items (2 here, 1 for other machines, open.md):", out)
+        self.assertIn("- 2026-11-01 here one", out)
+        self.assertNotIn("elsewhere", out)
+
+    def test_open_items_none_here(self):
+        write(self.b, "open.md", "- 2026-11-02 @other elsewhere\n- 2026-11-03 @other2 more\n")
+        out = self.render()
+        self.assertIn("Open items: none here, 2 for other machines (open.md)", out)
+        self.assertNotIn("elsewhere", out)
+
+    def test_open_items_none_prints_nothing(self):
+        write(self.b, "open.md", "# Open\nprose\n")
+        self.assertNotIn("Open items", self.render())
 
     def test_never_read_once_a_week(self):
         write(self.b, "notes/stale-note.md", note("stale-note"))
