@@ -231,9 +231,12 @@ CASES = [
 ]
 
 
-def run_guard(cmd, env, cwd="/tmp"):
+def run_guard(cmd, env, cwd="/tmp", mode=None):
     # Raw UTF-8 bytes on stdin, as the harness sends them; non-ASCII cases run under a legacy console code page.
-    payload = json.dumps({"tool_input": {"command": cmd}, "cwd": cwd}, ensure_ascii=False).encode("utf-8")
+    data = {"tool_input": {"command": cmd}, "cwd": cwd}
+    if mode:
+        data["permission_mode"] = mode
+    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
     if not cmd.isascii():
         env = dict(env, PYTHONIOENCODING="cp1254")
     proc = subprocess.run(
@@ -364,10 +367,33 @@ def _run(home):
     if sub_actual != "ask":
         failures.append(("(cd /tmp && echo hi); rm -rf . [cwd=~/web/site]", "ask", sub_actual, sub_detail))
 
+    # Auto mode: only the brain gates and npm publish still ask; blocks stay; other modes unchanged.
+    auto_cases = [
+        ("rm -rf ~/web/site", "/tmp", "clean"),
+        ("git push --force origin main", "/tmp", "clean"),
+        ("psql -c 'DROP TABLE x'", "/tmp", "clean"),
+        ("lack approve remote abc123", "/tmp", "ask"),
+        ("rm -rf ~/web/site && lack approve remote abc123", "/tmp", "ask"),
+        ("lack update --apply", "/tmp", "ask"),
+        ("git pull", os.path.join(home, "lack"), "ask"),
+        ("git checkout origin/main -- rules", os.path.join(home, "lack"), "ask"),
+        ("npm publish", "/tmp", "ask-registry"),
+        ("pkill node", "/tmp", "block"),
+        ("npx vitest run", "/tmp", "block"),
+    ]
+    for cmd, cwd, expected in auto_cases:
+        actual, detail = run_guard(cmd, env, cwd=cwd, mode="auto")
+        if actual != expected:
+            failures.append((cmd + " [auto]", expected, actual, detail))
+    for mode in ("default", "bypassPermissions", "acceptEdits"):
+        actual, detail = run_guard("rm -rf ~/web/site", env, mode=mode)
+        if actual != "ask":
+            failures.append((f"rm -rf ~/web/site [{mode}]", "ask", actual, detail))
+
     cwd_total, cwd_failures = run_brain_cwd_cases()
     failures.extend(cwd_failures)
 
-    total = len(ALWAYS) + len(SHARED_ONLY) + len(run_cases) + 1 + cwd_total
+    total = len(ALWAYS) + len(SHARED_ONLY) + len(run_cases) + 1 + len(auto_cases) + 3 + cwd_total
     passed = total - len(failures)
     print(f"Result: {passed}/{total} passed")
     for cmd, expected, actual, detail in failures:

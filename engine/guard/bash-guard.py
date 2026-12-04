@@ -7,6 +7,9 @@ Two kinds of rule:
   Docker volume removal, git reset --hard / push --force / clean -f,
   pm2 delete all, find -delete in project roots, lack approve). Answers
   permissionDecision "ask", which prompts the user even under bypassPermissions.
+  In Claude Code auto mode (hook input permission_mode "auto") only the gate
+  asks remain (lack approve, lack update --apply, brain merge or remote
+  checkout, npm publish); the rest is left to auto mode's own classifier.
 - block, shared-server mode only: pkill, killall, jest or vitest without a
   worker limit, heavy jobs on low RAM. On when ~/lack/.local/guard-shared-server
   exists (or LACK_GUARD_SHARED_SERVER=1); meant for a server where several
@@ -571,6 +574,9 @@ BRAIN_REMOTE_ASK = ("git checkout/restore/switch/reset/branch -f/update-ref with
                     "Approve only the exact command a lack sync message gave")
 BRAIN_MERGE_ASK = ("git merge/pull in the brain skips the approval gate; lack sync does merges. "
                    "Approve only the exact command a lack sync conflict message gave")
+# Asks that stay on in auto mode: the brain's approval gates and npm publish. In auto mode every other ask
+# is left to Claude Code's own auto-mode classifier (owner's call, 2026-12-04: the prompts broke auto runs).
+GATE_ASKS = {REGISTRY_ASK, LACK_UPDATE_ASK, LACK_APPROVE_ASK, BRAIN_REMOTE_ASK, BRAIN_MERGE_ASK}
 
 
 def _brain_key(path):
@@ -689,8 +695,9 @@ def ask_reason(words, prog, args, cwd):
     return None
 
 
-def check(cmd, cwd=HOME):
-    """Return (kind, message); kind is "block", "ask" or None."""
+def check(cmd, cwd=HOME, auto=False):
+    """Return (kind, message); kind is "block", "ask" or None. With auto (Claude Code auto mode) only
+    GATE_ASKS still ask; blocks are unchanged."""
     heavy = None
     ask = None
     cur_cwd = cwd
@@ -715,7 +722,8 @@ def check(cmd, cwd=HOME):
             continue
         if ask != REGISTRY_ASK:
             reason = ask_reason(words, prog, args, cur_cwd)
-            if reason and (reason == REGISTRY_ASK or ask is None):
+            if reason and (reason == REGISTRY_ASK or ask is None
+                           or (reason in GATE_ASKS and ask not in GATE_ASKS)):
                 ask = reason
         if prog == "lack-guard-probe":
             return "block", ("`lack-guard-probe` blocked: the guard is live (this command exists only to prove it).")
@@ -755,7 +763,7 @@ def check(cmd, cwd=HOME):
         if gb is not None and gb < MIN_FREE_GB:
             return "block", (f"`{heavy}` blocked: only {gb:.1f} GB RAM available (minimum {MIN_FREE_GB:.0f} GB). "
                              "Wait for other heavy jobs to finish, check with `free -h`, then retry.")
-    if ask:
+    if ask and (not auto or ask in GATE_ASKS):
         return "ask", (f"bash-guard: {ask}. Irreversible; the owner approves this case by case. "
                        "If declined, stop and ask in chat; do not retry another way (script, wrapper, other tool).")
     return None, None
@@ -770,7 +778,8 @@ def main():
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
         cmd = data.get("tool_input", {}).get("command", "")
-        kind, msg = check(cmd, data.get("cwd") or HOME) if cmd else (None, None)
+        auto = data.get("permission_mode") == "auto"
+        kind, msg = check(cmd, data.get("cwd") or HOME, auto=auto) if cmd else (None, None)
     except Exception as e:  # fail closed: a broken guard must not wave commands through
         print(f"bash-guard errored ({type(e).__name__}: {e}); command blocked. "
               "Do not bypass; ask the owner.", file=sys.stderr)
