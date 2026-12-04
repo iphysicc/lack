@@ -11,7 +11,7 @@ The engine (`sh ~/lack/engine/lack <command>`, below just `lack`; `lack setup --
 | Kind | Place | Loaded |
 |---|---|---|
 | How the assistant behaves on every machine | `rules/*.md` | every session; the owner reviews each change |
-| Physics of one machine (RAM, deploy style, git hygiene) | that machine's `~/.claude/CLAUDE.md` | every session there |
+| Physics of one machine (RAM, deploy style, git hygiene) | `machines/<host>/*.md` (that machine's `~/.claude/CLAUDE.md` changes only after the owner's explicit yes) | index on that machine |
 | A repeatable procedure with commands | `skills/<name>/SKILL.md` | on demand |
 | Current state of a product or infra topic | `notes/<area>.md`, one per area | via the index |
 | A decision or a rejected idea | `decisions/YYYY-MM-DD-slug.md`, one per file | shown when its area's note is read |
