@@ -145,6 +145,11 @@ class SummaryTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"lacklib.check": bad}):
             self.assertEqual(self.render(), "")
 
+    def test_review_due_names_what_it_needs_from_the_owner(self):
+        write(self.b, "notes/own.md", note("own", "review_at: 2020-01-01\nreview_needs: dashboard numbers\n"))
+        out = self.render()
+        self.assertIn("Due for review: notes/own.md (2020-01-01) needs the owner: dashboard numbers", out)
+
     def test_review_due(self):
         write(self.b, "notes/due.md", note("due", "review_at: 2020-01-01\n"))
         write(self.b, "notes/later.md", note("later", "review_at: 2999-01-01\n"))
@@ -180,6 +185,20 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("2026-11-07: 7 file(s) in ~/r7", out)
         self.assertNotIn("2026-11-02", out)
         self.assertFalse((self.b.local / "debt.tsv").exists())
+
+    def test_debt_row_is_dropped_when_the_brain_was_written_after_it(self):
+        init_repo(self.b.root)
+        self.b.ensure_local()
+        (self.b.root / "notes").mkdir(exist_ok=True)
+        (self.b.root / "notes" / "x.md").write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.b.root), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.b.root), "commit", "-q", "-m", "note"], check=True, capture_output=True)
+        old = time.strftime("%m-%d %H:%M", time.localtime(time.time() - 7200))
+        new = time.strftime("%m-%d %H:%M", time.localtime(time.time() + 3600))
+        (self.b.local / "debt.tsv").write_text("%s\t3\t~/a\n%s\t4\t~/b\n" % (old, new), encoding="utf-8")
+        out = self.render()
+        self.assertNotIn("~/a", out)               # the brain was written after that session
+        self.assertIn("~/b", out)
 
     def test_unfinished_merge(self):
         init_repo(self.b.root)

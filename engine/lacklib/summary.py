@@ -144,9 +144,11 @@ def _w_review_due(brain: core.Brain) -> List[str]:
     for n in core.iter_notes(brain):
         d = n.get("review_at")
         if d and core.DATE_RE.match(d) and d <= today and core.visible_on_this_machine(brain, n.rel):
-            due.append((d, n.rel))
+            needs = (n.get("review_needs") or "").strip()
+            due.append((d, n.rel, needs))
     due.sort()
-    return ["Due for review: %s (%s)" % (_cut(rel, 80), _cut(d, 10)) for d, rel in due[:8]]
+    return ["Due for review: %s (%s)%s" % (_cut(rel, 80), _cut(d, 10), " needs the owner: " + _cut(needs, 80) if needs else "")
+            for d, rel, needs in due[:8]]
 
 
 def _w_sessions(brain: core.Brain, session: str = "") -> List[str]:
@@ -172,19 +174,50 @@ def _w_sessions(brain: core.Brain, session: str = "") -> List[str]:
     return out
 
 
+DEBT_MAX_AGE = 3 * 24 * 3600
+
+
+def _debt_epoch(stamp: str) -> Optional[float]:
+    """Epoch of a debt row's "MM-DD HH:MM" stamp (this year, or last year when that would be in the future)."""
+    try:
+        now = time.time()
+        t = time.mktime(time.strptime("%d-%s" % (time.localtime(now).tm_year, stamp), "%Y-%m-%d %H:%M"))
+        if t > now + 86400:
+            t = time.mktime(time.strptime("%d-%s" % (time.localtime(now).tm_year - 1, stamp), "%Y-%m-%d %H:%M"))
+        return t
+    except (ValueError, OverflowError):
+        return None
+
+
+def _last_brain_write(brain: core.Brain) -> float:
+    rc, out, _ = brain.git("log", "-1", "--format=%ct", "--", "notes", "decisions", "me", "machines", "open.md",
+                           "rules", "skills")
+    try:
+        return float(out.strip()) if rc == 0 and out.strip() else 0.0
+    except ValueError:
+        return 0.0
+
+
 def _w_debt(brain: core.Brain) -> List[str]:
+    """Sessions that edited repos and never touched the brain. A row goes away once the brain has been
+    written to after it (by that session's successor or anyone) or when it is three days old."""
     text = _take(brain.local / "debt.tsv")
     rows = [ln for ln in (text or "").split("\n") if ln.strip()][-5:]
     if not rows:
         return []
+    written = _last_brain_write(brain)
+    now = time.time()
     out = ["Memory debt (sessions that edited repos without touching the brain; persist any decisions or gotchas):"]
     for ln in rows:
         p = ln.split("\t")
         date = _cut(p[0], 20) if p else ""
+        at = _debt_epoch(date)
+        if at is not None and (at < written or now - at > DEBT_MAX_AGE):
+            continue
         n = _cut(p[1], 10) if len(p) > 1 else "?"
         repos = _cut(p[2], 80) if len(p) > 2 else ""
         out.append("  %s: %s file(s) in %s" % (date, n, repos) if repos else "  %s: %s file(s)" % (date, n))
-    return out
+    return out if len(out) > 1 else []
 
 
 def _w_sync_health(brain: core.Brain) -> List[str]:

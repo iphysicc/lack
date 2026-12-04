@@ -59,7 +59,7 @@ FIXED_AREAS = {"global", "lack"}
 # `name` and `description` stay at the root and everything else sits under `metadata:` (checked
 # 2026-11-30, 2.1.322). That is the canonical place; a hand-written file may still carry them at
 # the root, so `load_note` exposes them in `Note.fm` wherever they were found.
-LACK_FIELDS = ("status", "area", "source", "supersedes", "superseded_by", "verified", "review_at")
+LACK_FIELDS = ("status", "area", "source", "supersedes", "superseded_by", "verified", "review_at", "review_needs")
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")

@@ -78,6 +78,31 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(git(self.root, "status", "--porcelain").strip(), "")
         self.assertIn("update from upstream", git(self.root, "log", "-1", "--format=%s"))
 
+    def test_local_only_changes_are_kept_and_not_offered_as_updates(self):
+        write(self.root, "engine/a.py", "mine\n")                  # local edit the template never had
+        write(self.root, "engine/mine.py", "only here\n")          # local-only new file
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "local engine work")
+        code, msg = update.show(self.brain)
+        self.assertIn("current", msg)                              # nothing newer upstream
+        self.assertIn("Kept as they are", msg)
+        self.assertIn("engine/a.py", msg)
+        self.assertIn("engine/mine.py", msg)
+        self.assertNotIn("D engine/mine.py", msg)                  # never listed as a removal
+        self.assertEqual(update.summary_lines(self.brain), [])
+        sha = self.release_v2()
+        code, msg = update.show(self.brain)
+        self.assertIn("A engine/new.py", msg)
+        self.assertIn("D engine/old.py", msg)
+        self.assertNotIn("D engine/mine.py", msg.split("Kept as they are")[0])
+        self.assertNotIn("M engine/a.py", msg.split("Kept as they are")[0])
+        code, msg = update.apply(self.brain, sha[:12])
+        self.assertEqual(code, 0, msg)
+        self.assertEqual((self.root / "engine" / "a.py").read_text(), "mine\n")
+        self.assertEqual((self.root / "engine" / "mine.py").read_text(), "only here\n")
+        self.assertTrue((self.root / "engine" / "new.py").exists())
+        self.assertFalse((self.root / "engine" / "old.py").exists())
+
     def test_apply_refuses_dirty_engine(self):
         sha = self.release_v2()
         update.show(self.brain)

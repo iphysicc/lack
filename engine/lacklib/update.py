@@ -60,6 +60,37 @@ def changes(brain: core.Brain, sha: str) -> List[Tuple[str, str]]:
     return res
 
 
+def _upstream_blobs(brain: core.Brain, sha: str, path: str) -> set:
+    """Every blob `path` ever had in the template's history up to `sha`."""
+    rc, out, _ = brain.git("log", "--no-renames", "--no-abbrev", "--format=", "--raw", sha, "--", path)
+    blobs = set()
+    if rc == 0:
+        for line in out.splitlines():
+            head, _, _ = line.partition("\t")
+            f = head.split()
+            if len(f) >= 5 and f[4] != "D":
+                blobs.add(f[3])
+    return blobs
+
+
+def classify(brain: core.Brain, sha: str) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
+    """Split the differing engine files into (template is newer, local only).
+
+    A local file that equals some version the template once had is simply behind it: the template moved on.
+    Anything else was changed or added here and the template never had it; an update must not erase that.
+    """
+    newer: List[Tuple[str, str]] = []
+    local_only: List[Tuple[str, str]] = []
+    for status, path in changes(brain, sha):
+        if status == "A":                       # in the template, not here
+            newer.append((status, path))
+            continue
+        rc, out, _ = brain.git("rev-parse", "-q", "--verify", "HEAD:" + path)
+        mine = out.strip() if rc == 0 else ""
+        (newer if mine and mine in _upstream_blobs(brain, sha, path) else local_only).append((status, path))
+    return newer, local_only
+
+
 def _stamp(brain: core.Brain) -> Tuple[float, str]:
     try:
         t, skipped = (brain.local / STAMP_FILE).read_text(encoding="utf-8").split()[:2]
@@ -80,17 +111,22 @@ def show(brain: core.Brain) -> Tuple[int, str]:
     if sha is None:
         return 1, "could not fetch %s: %s" % (upstream_url(brain), core.safe_text(err, 200, quote=False))
     _write_stamp(brain)
-    ch = changes(brain, sha)
+    ch, mine = classify(brain, sha)
+    kept = ""
+    if mine:
+        kept = ("\nKept as they are (changed here, not in the template; an update never overwrites them):\n%s\n"
+                "Send these to the template if they should reach everyone."
+                % "\n".join("  %s" % core.safe_text(p, 120, quote=False) for _, p in mine[:20]))
     if not ch:
-        return 0, "Engine is current with %s (%s)." % (upstream_url(brain), sha[:12])
+        return 0, ("Engine is current with %s (%s).%s" % (upstream_url(brain), sha[:12], kept))
     lines = ["%s %s" % (s, core.safe_text(p, 120, quote=False)) for s, p in ch[:40]]
     more = "\n... and %d more" % (len(ch) - 40) if len(ch) > 40 else ""
-    return 0, ("Upstream %s has engine changes (%s, %d files):\n%s%s\n"
+    return 0, ("Upstream %s has engine changes (%s, %d files):\n%s%s%s\n"
                "Show the owner: git -C %s diff HEAD %s -- %s\n"
                "Only after they agree: lack update --apply %s ; then lack setup --check (lack setup --apply if it "
                "reports an outdated hook) and lack skills. To silence this version: lack update --skip %s"
-               % (upstream_url(brain), sha[:12], len(ch), "\n".join(lines), more, brain.root, sha[:12],
-                  " ".join(UPDATE_PATHS), sha[:12], sha[:12]))
+               % (upstream_url(brain), sha[:12], len(ch), "\n".join(lines), more, kept, brain.root, sha[:12],
+                  " ".join(p for _, p in ch), sha[:12], sha[:12]))
 
 
 def _resolve(brain: core.Brain, given: str) -> Optional[str]:
@@ -108,7 +144,7 @@ def apply(brain: core.Brain, given: str) -> Tuple[int, str]:
     rc, out, _ = brain.git("status", "--porcelain", "--", *UPDATE_PATHS)
     if rc != 0 or out.strip():
         return 1, "not applied: uncommitted changes under %s; commit or discard them first." % " ".join(UPDATE_PATHS)
-    ch = changes(brain, sha)
+    ch, mine = classify(brain, sha)
     if not ch:
         return 0, "Nothing to apply: the engine already matches %s." % sha[:12]
     deleted = [p for s, p in ch if s == "D"]
@@ -124,9 +160,10 @@ def apply(brain: core.Brain, given: str) -> Tuple[int, str]:
     rc, _, err = brain.git("commit", "-q", "-m", "engine: update from upstream %s" % sha[:12], "--", *[p for _, p in ch])
     if rc != 0:
         return 1, "commit failed: %s" % core.safe_text(err, 200, quote=False)
-    return 0, ("Applied %d files from upstream %s and committed. Next: lack setup --check (lack setup --apply if it "
+    kept = " Kept %d local-only file(s): %s." % (len(mine), ", ".join(p for _, p in mine[:5])) if mine else ""
+    return 0, ("Applied %d files from upstream %s and committed.%s Next: lack setup --check (lack setup --apply if it "
                "reports an outdated hook), lack skills, lack sync. Other machines will ask the owner to approve "
-               "this engine change." % (len(ch), sha[:12]))
+               "this engine change." % (len(ch), sha[:12], kept))
 
 
 def skip(brain: core.Brain, given: str) -> Tuple[int, str]:
@@ -149,7 +186,7 @@ def summary_lines(brain: core.Brain) -> List[str]:
         _write_stamp(brain)                 # first, so an offline machine does not retry on every session
         fetch(brain, timeout=6)
     sha = _upstream_sha(brain)
-    if not sha or sha == skipped or not changes(brain, sha):
+    if not sha or sha == skipped or not classify(brain, sha)[0]:
         return []
     return ["Engine update available from the template (%s): run lack update, show the owner the diff, and apply "
             "only after they agree." % sha[:12]]
