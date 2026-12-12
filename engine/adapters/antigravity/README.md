@@ -21,10 +21,16 @@ python3 ~/lack/engine/adapters/antigravity/install.py --check   # changes nothin
 ```
 
 It links `plugin.json`, `hooks.json`, `hooks/` and `rules/AGENTS.md` (the brain never carries a file named
-AGENTS.md, so the rules file has another name here) into `~/.gemini/config/plugins/lack`, writes `recovery-url`
-(the brain's git remote, the clone the guard still allows when the brain is gone; without it the guard denies every
-command while the brain is missing), sets `plugins.lack.enabled` in `~/.gemini/config/config.json`, adds
-`~/.gemini/config/skills` to `skills_links` in `.local/config.json` and runs `lack skills`. Check with `agy plugin list`.
+AGENTS.md, so the rules file has another name here) into `~/.gemini/config/plugins/lack`, adds
+`~/.gemini/config/skills` to `skills_links` in `.local/config.json`, runs `lack skills`, and only then sets
+`plugins.lack.enabled` in `~/.gemini/config/config.json`. `recovery-url` (the clone the guard still allows when the
+brain is gone; without it the guard denies every command while the brain is missing) is written only when the brain's
+origin is a credential-free `https://github.com/owner/repo`; any other remote is reported and nothing is written.
+
+Safe by construction: an unreadable or invalid config file, a wrong field type, or a file or link that is not ours
+is reported with its path and nothing is changed or enabled. `--check` exits 0 only when the links resolve into this
+brain, the skill link resolves to this brain's `skills/lack`, `recovery-url` matches and the plugin is enabled.
+Check with `agy plugin list`.
 
 ## Differences from Claude Code
 
