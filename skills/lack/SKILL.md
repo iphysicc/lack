@@ -69,12 +69,15 @@ What was decided, why, and what would reopen it.
 - Write the area's note first, then its decisions (a decision's `area` must name an existing note). Do not list or link an area's decisions in its note: the engine shows them whenever the note is read.
 
 ## Engine
+- `lack recall [topic words]` ranks the current repository, topic words and direct wiki links. Read the suggested notes for the full decisions. Startup and the first edit in a repository can also suggest notes. Set `recall_repos` in `.local/config.json` to map repository basenames to note names.
+- Set `review_days` under metadata for a note or machine note to override its freshness window (1-3650 days). Local `stale_days` maps note stems or directory names to days, default 60. Explicit `review_at` dates stay independent.
+- Full checks flag matching statements with opposite directives across notes, rules and current decisions. Review these by hand. Paraphrases and implicit contradictions still need review.
 - `lack check` lints the whole brain; a hook runs the fast form after each edit and reports findings to you. Fix them before finishing.
 - `lack index` rebuilds `MEMORY.md`. Hooks do this for you.
 - `lack decisions <area>` lists an area's active and rejected decisions.
 - `lack sync` commits and pushes. The stop hook commits only the files your session wrote; files changed through Bash, or by the owner in Obsidian, are committed once they have been still for two minutes. A file another live session wrote is left to that session, until someone else changes it afterwards.
 - `lack usage` shows which notes and skills are read. A note nobody reads is a candidate for merging or deletion, after you check why.
-- `lack corrections` lists moments in past sessions where the owner corrected the agent. They are candidates for rules: propose, never write from the list alone.
+- `lack corrections` lists moments in past sessions where the owner corrected the agent. Candidates include local Codex JSONL and Antigravity SQLite user turns where supported. Only Claude transcripts support automatic recognition of rule writes. They are candidates for rules: propose, never write from the list alone.
 - `lack skilltest <skill>` starts real isolated sessions with the prompts in `skills/<skill>/triggers.json` and reports whether the skill loaded. Run it after changing a skill's `description`.
 - The monthly sweep that ties these together is the `lack-sweep` skill.
 

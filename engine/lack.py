@@ -8,6 +8,7 @@
     lack sync [--quick]              commit own/settled files, merge through the gate, push
     lack approve remote SHA          approve the gated remote changes of that commit (the owner only)
     lack review [--ack]              show rules/ changes the owner has not reviewed; --ack after they have
+    lack recall [WORDS ...]          related notes and decisions for this repository and task
     lack decisions AREA              active and rejected decisions for an area
     lack summary                     the session-start summary
     lack usage [--days N]            which notes and skills are actually read
@@ -109,6 +110,13 @@ def cmd_review(brain, args) -> int:
         return 0
     diff = sync.rules_review_diff(brain)
     print(diff if diff else "rules/: nothing to review.")
+    return 0
+
+
+def cmd_recall(brain, args) -> int:
+    from lacklib import recall
+    import os
+    print(recall.suggest(brain, " ".join(args.query), os.getcwd()) or "No related notes.")
     return 0
 
 
@@ -237,6 +245,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("sync"); s.add_argument("--quick", action="store_true"); s.add_argument("--session", default=""); s.set_defaults(fn=cmd_sync)
     s = sub.add_parser("approve"); s.add_argument("what", choices=["remote"]); s.add_argument("sha"); s.set_defaults(fn=cmd_approve)
     s = sub.add_parser("review"); s.add_argument("--ack", action="store_true"); s.set_defaults(fn=cmd_review)
+    s = sub.add_parser("recall"); s.add_argument("query", nargs="*"); s.set_defaults(fn=cmd_recall)
     s = sub.add_parser("decisions"); s.add_argument("area"); s.set_defaults(fn=cmd_decisions)
     s = sub.add_parser("summary"); s.set_defaults(fn=cmd_summary)
     s = sub.add_parser("usage"); s.add_argument("--days", type=int, default=30); s.set_defaults(fn=cmd_usage)

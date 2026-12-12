@@ -176,6 +176,13 @@ def _track_repo(brain: core.Brain, session: str, root: str, rows: List[Tuple[int
     core.trace(brain, session, "repo", root)
     now = time.time()
     out: List[str] = []
+    key = "recall:" + root
+    if not _noted(rows, key):
+        from . import recall
+        _note(brain, session, key)
+        hint = recall.suggest(brain, "", root)
+        if hint:
+            out.append(hint)
     for other in core.live_sessions(brain, exclude=session):
         last = 0
         for ts, k, v in core.read_trace(brain, other):
@@ -413,6 +420,11 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
         skill_msgs = [_failed("skills", e)]
     parts: List[str] = []
     parts.extend(sync_msgs)
+    if ev.cwd and os.path.isdir(ev.cwd):
+        from . import recall
+        hint = recall.suggest(brain, "", repo_root(ev.cwd) or ev.cwd)
+        if hint:
+            parts.append(hint[:850] + ("..." if len(hint) > 850 else ""))
     parts.extend(skill_msgs)
     delta = _index_delta(old_index, _read_text(brain.abs(core.INDEX_FILE)))
     if delta:

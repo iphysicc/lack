@@ -256,6 +256,22 @@ def find(brain, days: int = 30, projects_dir: Optional[Path] = None, limit: int 
                         continue
         except Exception:
             continue
+    if projects_dir is None:
+        from . import transcripts, check
+        seen = set()
+        for agent, session, stamp, raw in transcripts.turns(cutoff):
+            ts = stamp if isinstance(stamp, int) else _parse_ts(stamp)
+            if ts is None or ts < cutoff or ts > now + 86400 or (since_mark and ts <= floor):
+                continue
+            text = _human_text({"type": "user", "message": {"content": raw}})
+            if not text or (agent, session, int(ts), text) in seen:
+                continue
+            phrase = _match(text, res)
+            if not phrase or check.scan_blocking("notes/candidate.md", text):
+                continue
+            seen.add((agent, session, int(ts), text))
+            found.append((ts, Candidate(datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
+                                        session, agent, phrase, core.safe_text(text, TEXT_LIMIT, quote=False))))
     found.sort(key=lambda x: x[0], reverse=True)
     return [c for _, c in found[:max(0, limit)]]
 

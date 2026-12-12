@@ -267,10 +267,18 @@ def _check_verified(n: core.Note, brain: core.Brain, fast: bool, today: datetime
     if d is None:
         return [Finding(n.rel, "verified", "`verified` must be a valid date `YYYY-MM-DD`. Fix it.")]
     # Claims of another machine's notes can only be re-checked there, so stale is judged for this host only.
-    if not fast and core.visible_on_this_machine(brain, n.rel) and (today - d).days > STALE_DAYS:
+    limits = brain.config().get("stale_days", {})
+    days = limits.get(n.stem, limits.get(n.kind, STALE_DAYS)) if isinstance(limits, dict) else STALE_DAYS
+    try:
+        days = int(str(n.fm.get("review_days", days)))
+        if not 1 <= days <= 3650:
+            raise ValueError
+    except ValueError:
+        return [Finding(n.rel, "review-days", "Set review_days or stale_days to 1 through 3650.")]
+    if not fast and core.visible_on_this_machine(brain, n.rel) and (today - d).days > days:
         return [Finding(n.rel, "stale", (
             "`verified: %s` is %d days old (limit %d). Re-check the claims against reality, fix what changed, "
-            "then set `verified: %s`." % (_s(v), (today - d).days, STALE_DAYS, today.isoformat())))]
+            "then set `verified: %s`." % (_s(v), (today - d).days, days, today.isoformat())))]
     return []
 
 
@@ -609,6 +617,9 @@ def _check(brain: core.Brain, fast: bool, only: Optional[Iterable[str]]) -> List
         out.extend(_check_open(brain, fast, today))
     if not fast and only_set is None:
         out.extend(_check_repo_maps(cfg))
+        from . import recall
+        for rel, other in sorted(set(recall.conflicts(notes))):
+            out.append(Finding(rel, "contradiction", "Opposite statements in this file and %s. Review both." % _s(other)))
 
     if want(core.INDEX_FILE):
         rendered = index.render_from_notes(brain, notes)

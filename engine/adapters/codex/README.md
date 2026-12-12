@@ -12,6 +12,11 @@ this directory belongs to (`engine/lack hook <event> --normalized`, or `engine/g
 | Stop | Quick sync. A blocked file this session wrote continues the turn once (exit 2). |
 | PreCompact, SessionEnd | As in Claude Code. |
 
+When startup exceeds 7200 UTF-8 bytes the adapter emits a bounded overview and explicit instructions to
+read the full rules, index and summary. Small sessions keep the full text. The shell read detector handles
+literal directory changes and quoted paths. For expansions, pipelines with subshells or scripts, explicitly
+run `lack decisions AREA`.
+
 Sessions are named `codex_<session_id>`.
 
 ## Install

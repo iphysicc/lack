@@ -116,6 +116,27 @@ def expand_imports(text, source_path, seen=None, depth=0):
 
 # ---------------------------------------------------------------- events
 
+def compact_start(parts):
+    """Leave headroom for the host's context limit. Never silently lose a section."""
+    full = "\n\n---\n\n".join(parts)
+    if len(full.encode()) <= 7200:
+        return full
+    result = ["Compact startup. Before acting, read the full machine rules and @ imports, "
+              "MEMORY.md and global decisions. Run lack summary for omitted alerts."]
+    for part in parts:
+        title, _, body = part.partition("\n\n")
+        budget = 3100 if title.startswith("## ~/") else 2300
+        if title.startswith("## MEMORY"):
+            body = "Full index: ~/lack/MEMORY.md\n" + ", ".join(re.findall(
+                r"^- \[([^\]]+)\]\(notes/", body, re.M))
+            budget = 950
+        if len(body.encode()) > budget:
+            head = body.encode()[:budget].decode(errors="ignore")
+            body = head.rpartition("\n")[0] + "\n[truncated; read full source]"
+        result.append(title + "\n\n" + body)
+    return "\n\n".join(result)
+
+
 def session_start(data):
     root = brain_root()
     parts = []
@@ -132,7 +153,7 @@ def session_start(data):
     if index:
         parts.append("## MEMORY.md (Lack index)\n\n%s" % index)
     if parts:
-        sys.stdout.write("\n\n---\n\n".join(parts) + "\n")
+        sys.stdout.write(compact_start(parts) + "\n")
     return 0
 
 
@@ -209,18 +230,36 @@ def read_paths(cmd, cwd, root):
     """Brain Markdown files a read-only shell command names (cat/sed/head ... ~/lack/notes/x.md): Codex has no
     Read tool, so these stand in for it (usage log, an area's decisions on first read)."""
     found = []
-    for seg in re.split(r"&&|\|\||;|\|", cmd or ""):
-        try:
-            words = shlex.split(seg)
-        except ValueError:
+    base = cwd or HOME
+    try:
+        lexer = shlex.shlex((cmd or "").replace("\n", ";"), posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        lexer.whitespace = " \t\r\n"
+        lexer.commenters = ""
+        segments = [[]]
+        for word in lexer:
+            if word in ("&&", "||", ";", "|", "&", "\n"):
+                segments.append([])
+            else:
+                segments[-1].append(word)
+    except ValueError:
+        return []
+    for words in segments:
+        if not words:
             continue
-        if not words or os.path.basename(words[0]) not in READ_CMDS:
+        if words[0] == "cd":
+            target = os.path.expanduser(words[-1].replace("$HOME", HOME, 1)) if len(words) > 1 else HOME
+            path = os.path.join(base, target)
+            if os.path.isdir(path):
+                base = os.path.realpath(path)
+            continue
+        if os.path.basename(words[0]) not in READ_CMDS:
             continue
         for w in words[1:]:
             if w.startswith("-") or not w.endswith(".md"):
                 continue
             p = os.path.expanduser(w.replace("$HOME", HOME, 1))
-            p = os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd or HOME, p))
+            p = os.path.realpath(p if os.path.isabs(p) else os.path.join(base, p))
             if p.startswith(os.path.realpath(root) + os.sep) and p not in found:
                 found.append(p)
     return found
