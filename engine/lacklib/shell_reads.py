@@ -10,8 +10,11 @@ def read_paths(cmd, cwd, root, *, kinds=False):
     home = os.path.expanduser("~")
     found = {}
     base = cwd or home
+    root_prefix = os.path.normcase(os.path.realpath(root)) + os.path.sep
     try:
         lexer = shlex.shlex((cmd or "").replace("\n", ";"), posix=True, punctuation_chars=";&|")
+        if os.name == "nt":
+            lexer.escape = ""  # Backslashes in native paths are directory separators.
         lexer.whitespace_split = True
         lexer.whitespace = " \t\r\n"
         lexer.commenters = ""
@@ -46,7 +49,7 @@ def read_paths(cmd, cwd, root, *, kinds=False):
             for choice in choices:
                 p = os.path.expanduser(choice.replace("$HOME", home, 1))
                 p = os.path.realpath(p if os.path.isabs(p) else os.path.join(base, p))
-                if p.startswith(os.path.realpath(root) + os.sep):
+                if os.path.normcase(p).startswith(root_prefix):
                     partial = os.path.basename(words[0]) not in {"cat", "bat", "nl", "less", "more"}
                     found[p] = partial and found.get(p, True)
     return list(found.items()) if kinds else list(found)

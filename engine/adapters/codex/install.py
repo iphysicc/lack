@@ -37,7 +37,8 @@ EVENTS = [  # (event, matcher, timeout)
 def command(event):
     # PreToolUse fails closed: any non-zero status from the script (a crash, a missing file) becomes a block.
     tail = " || exit 2" if event == "PreToolUse" else ""
-    return "python3 %s %s%s" % (json.dumps(HOOK), event, tail)
+    path = HOOK.replace("\\", "/") if os.name == "nt" else HOOK
+    return "python3 %s %s%s" % (json.dumps(path), event, tail)
 
 
 def wanted_hooks():
@@ -51,10 +52,15 @@ def wanted_hooks():
 
 
 def merged_hooks(existing):
+    def ours(group):
+        text = json.dumps(group)
+        # Older Windows installs used JSON-escaped backslashes in the command.
+        return MARK in (re.sub(r"\\+", "/", text) if os.name == "nt" else text)
+
     hooks = existing.get("hooks") if isinstance(existing.get("hooks"), dict) else {}
     result = {}
     for event, groups in hooks.items():
-        keep = [g for g in groups if MARK not in json.dumps(g)] if isinstance(groups, list) else []
+        keep = [g for g in groups if not ours(g)] if isinstance(groups, list) else []
         if keep:
             result[event] = keep
     for event, group in wanted_hooks().items():

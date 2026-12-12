@@ -3,6 +3,7 @@ sends (session_id, cwd, hook_event_name, tool_name Bash|apply_patch, tool_input.
 pure parts of install.py. A temp brain (copy of the engine, git-initialised) and a temp HOME keep it isolated."""
 import importlib.util
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parent.parent
 ADAPTER = ENGINE / "adapters" / "codex"
@@ -158,7 +160,20 @@ class PostToolUse(Base):
         mod = load("codex_hook", HOOK)
         patch = ("*** Begin Patch\n*** Add File: a.md\n+x\n*** Update File: /abs/b.md\n*** Move to: c.md\n"
                  "*** Delete File: d.md\n*** End Patch")
-        self.assertEqual(mod.patch_paths(patch, "/w"), ["/w/a.md", "/abs/b.md", "/w/c.md", "/w/d.md"])
+        root = str(self.root)
+        absolute = str(self.tmp / "b.md")
+        patch = patch.replace("/abs/b.md", absolute)
+        self.assertEqual(mod.patch_paths(patch, root),
+                         [str(self.root / "a.md"), absolute, str(self.root / "c.md"), str(self.root / "d.md")])
+
+    def test_native_windows_shell_paths(self):
+        from lacklib import shell_reads
+        root = r"C:\test\brain"
+        with mock.patch.object(os, "name", "nt"), mock.patch.object(os, "path", ntpath):
+            paths = shell_reads.read_paths(
+                r'cat C:\test\brain\notes\a.md "C:\test\brain\notes\b c.md" C:\test\other\notes\a.md',
+                root, root)
+        self.assertEqual(paths, [root + r"\notes\a.md", root + r"\notes\b c.md"])
 
     def test_reading_a_note_through_the_shell_shows_its_decisions(self):
         self.write("notes/gamma.md", note_text("gamma"))
@@ -215,6 +230,15 @@ class Install(unittest.TestCase):
         self.assertEqual(merged["hooks"]["UserPromptSubmit"], [foreign])
         self.assertEqual(self.inst.merged_hooks(merged), merged)                 # idempotent
         self.assertEqual(set(merged["hooks"]) - {"UserPromptSubmit"}, {e for e, _, _ in self.inst.EVENTS})
+
+    def test_windows_hook_upgrade_and_second_install(self):
+        path = r"D:\test root\engine\adapters\codex\hooks\codex-hook.py"
+        old = {"hooks": [{"type": "command", "command": "python3 " + json.dumps(path) + " Stop"}]}
+        with mock.patch.object(os, "name", "nt"), mock.patch.object(self.inst, "HOOK", path):
+            new = self.inst.merged_hooks({"hooks": {"Stop": [old]}})
+            self.assertEqual(self.inst.merged_hooks(new), new)
+            self.assertEqual(len(new["hooks"]["Stop"]), 1)
+            self.assertIn(self.inst.MARK, self.inst.command("Stop"))
 
     def test_write_trust_replaces_existing_table(self):
         with tempfile.TemporaryDirectory() as td:
