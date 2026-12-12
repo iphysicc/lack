@@ -252,10 +252,17 @@ def install_skills(brain: core.Brain) -> List[str]:
     target = Path(os.path.expanduser(str(local.get("skills_target") or "~/.claude/skills")))
     link_dir = local.get("skills_link_dir")
     excl = local.get("skills_link_exclude", [])
+    links = []
+    extra = local.get("skills_links")                 # [{"dir": ..., "exclude": [...]}], one per extra harness
+    for item in extra if isinstance(extra, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("dir"), str) and item["dir"].strip():
+            x = item.get("exclude", [])
+            links.append((Path(os.path.expanduser(item["dir"])), [str(v) for v in x] if isinstance(x, list) else []))
     return skills.install(
         brain, target,
         link_dir=Path(os.path.expanduser(str(link_dir))) if link_dir else None,
         link_exclude=[str(x) for x in excl] if isinstance(excl, list) else [],
+        links=links,
     )
 
 

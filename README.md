@@ -1,6 +1,6 @@
 # Lack
 
-A long-term memory and rulebook for your coding agents, kept as plain Markdown in your own private git repo. It's built for Claude Code; Google Antigravity works through an experimental adapter. Every agent session starts with your rules and an index of everything it has learned. The agent then writes new decisions, gotchas and project state back as it works. A small engine (Python standard library plus git) lints every write, keeps the index current and syncs the brain between your machines.
+A long-term memory and rulebook for your coding agents, kept as plain Markdown in your own private git repo. It's built for Claude Code; Google Antigravity and OpenAI Codex CLI work through adapters. Every agent session starts with your rules and an index of everything it has learned. The agent then writes new decisions, gotchas and project state back as it works. A small engine (Python standard library plus git) lints every write, keeps the index current and syncs the brain between your machines.
 
 The folder is also an Obsidian vault, so you can read it like a wiki.
 
@@ -74,7 +74,7 @@ The hooks still run as your user: session start installs the brain's skills into
 | `repo_map_max_bytes` | Size limit for a configured repo's `CLAUDE.md` (else `AGENTS.md`) plus the files it imports with `@path` lines; `lack check` reports a larger map as `repo-map-size` (default 18432). |
 | `monitor_file`, `monitor_silent` | A status file the summary shows (for example from your own server monitor). |
 | `check_paths`, `path_ignore` | Have `lack check` report `~/` paths in notes that no longer exist. |
-| `skills_target`, `skills_link_dir`, `skills_link_exclude` | Where `lack skills` installs the brain's skills. |
+| `skills_target`, `skills_link_dir`, `skills_link_exclude`, `skills_links` | Where `lack skills` installs the brain's skills; `skills_links` is a list of `{"dir": ..., "exclude": [...]}`, one per extra harness (Codex). |
 
 Guard files, also in `.local/`:
 - `guard-protected`: roots where recursive `rm` asks first, one per line (`~` allowed, `#` comments). Without this file the defaults are `~/projects ~/code ~/src ~/dev ~/work ~/repos`. `~/lack` is always protected.
@@ -99,6 +99,10 @@ Your rules, notes and other skills are never touched. After applying, run `lack 
 ## Antigravity
 
 `engine/adapters/antigravity/` is a plugin that puts Antigravity behind the same guard and hooks. It's experimental; its README covers install steps and what hasn't been verified.
+
+## Codex
+
+`engine/adapters/codex/` puts Codex CLI behind the same guard and hooks, gives it your rules and index at session start, and links your skills into it. Run `python3 ~/lack/engine/adapters/codex/install.py` once (and again whenever the adapter's hooks change); its README covers what differs from Claude Code.
 
 ## Tests
 

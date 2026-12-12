@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -122,6 +123,38 @@ class SkillsTests(unittest.TestCase):
             self.assertFalse(os.path.lexists(str(links / "c")))                   # dangling lack link removed
             self.assertTrue((links / "a").is_symlink())
             self.assertTrue((links / "foreign").is_symlink())                     # someone else's link kept
+
+    def test_several_link_dirs_each_with_own_exclude(self):
+        with tempfile.TemporaryDirectory() as td:
+            if not can_symlink(td):
+                self.skipTest("symlinks not available")
+            b = make_brain(td)
+            add_skill(b, "a")
+            add_skill(b, "b")
+            target, one, two = Path(td) / "target", Path(td) / "one", Path(td) / "two"
+            self.assertEqual(skills.install(b, target, one, ["a"], links=[(two, ["b"]), (one, ["b"])]), [])
+            self.assertFalse(os.path.lexists(str(one / "a")))                     # link_dir wins over a duplicate
+            self.assertTrue((one / "b").is_symlink())
+            self.assertTrue((two / "a").is_symlink())
+            self.assertFalse(os.path.lexists(str(two / "b")))
+            self.assertEqual(skills.install(b, target, links=[(two, [])]), [])
+            self.assertTrue((two / "b").is_symlink())
+
+    def test_setup_reads_skills_links_from_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            if not can_symlink(td):
+                self.skipTest("symlinks not available")
+            from lacklib import setup
+            b = make_brain(td)
+            add_skill(b, "a")
+            add_skill(b, "b")
+            b.local.mkdir(parents=True, exist_ok=True)
+            cfg = {"skills_target": str(Path(td) / "target"),
+                   "skills_links": [{"dir": str(Path(td) / "codex"), "exclude": ["b"]}, {"dir": ""}, "junk"]}
+            (b.local / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            self.assertEqual(setup.install_skills(b), [])
+            self.assertTrue((Path(td) / "codex" / "a").is_symlink())
+            self.assertFalse(os.path.lexists(str(Path(td) / "codex" / "b")))
 
     def test_real_dir_in_link_dir_left_alone(self):
         with tempfile.TemporaryDirectory() as td:

@@ -218,8 +218,10 @@ def _install_links(brain: core.Brain, link_dir: Path, src: Dict[str, Path],
 
 
 def install(brain: core.Brain, target: Path, link_dir: Optional[Path] = None,
-            link_exclude: Iterable[str] = ()) -> List[str]:
-    """Mirror skills/<name>/ into target/<name>/ (marked copies) and optionally link them elsewhere.
+            link_exclude: Iterable[str] = (),
+            links: Iterable[Tuple[Path, Iterable[str]]] = ()) -> List[str]:
+    """Mirror skills/<name>/ into target/<name>/ (marked copies) and optionally link them elsewhere: into
+    `link_dir` (minus `link_exclude`) and into every (directory, exclude) pair in `links`, one per other harness.
 
     Returns messages; empty when everything is in order. Never raises.
     """
@@ -227,8 +229,14 @@ def install(brain: core.Brain, target: Path, link_dir: Optional[Path] = None,
     try:
         src = _source_skills(brain, msgs)
         _install_copies(brain, Path(target), src, msgs)
-        if link_dir is not None:
-            _install_links(brain, Path(link_dir), src, link_exclude, msgs)
+        pairs = [(Path(link_dir), list(link_exclude))] if link_dir is not None else []
+        pairs += [(Path(d), list(x)) for d, x in links]
+        seen = set()
+        for d, x in pairs:
+            if str(d) in seen:
+                continue
+            seen.add(str(d))
+            _install_links(brain, d, src, x, msgs)
     except Exception as e:
         msgs.append("skills install failed (%s: %s). Run `lack skills` again; if it persists, fix the engine." % (type(e).__name__, e))
     return msgs
