@@ -2,7 +2,8 @@
 
 `.local/usage.tsv` is an append-only log, one line per event:
 `<epoch>\\t<session>\\t<kind>\\t<target>`; kind is `read` (target = brain-relative
-path) or `skill` (target = skill name). `.local/usage-since` holds the epoch of
+path), `partial` (shell excerpt), `rule-write` (path only) or `skill` (invocation).
+`.local/usage-since` holds the epoch of
 the first logged event, so trimming the log does not shrink the measured window.
 
 Conservative by design: a "never read" answer is only given for a window the log
@@ -119,7 +120,7 @@ def never_read(brain: core.Brain, days: int = 30) -> List[str]:
     try:
         if not _window_covered(brain, days):
             return []
-        read = {t for (k, t) in counts(brain, days) if k == "read"}
+        read = {t for (k, t) in counts(brain, days) if k in ("read", "partial")}
         out = []
         for rel in core.iter_note_paths(brain):
             if rel.split("/")[0] not in ("notes", "me", "machines"):
@@ -137,7 +138,9 @@ def never_read(brain: core.Brain, days: int = 30) -> List[str]:
 def _skills_never_used(brain: core.Brain, days: int) -> List[str]:
     if not _window_covered(brain, days):
         return []
-    used = {t for (k, t) in counts(brain, days) if k == "skill"}
+    c = counts(brain, days)
+    used = {t for (k, t) in c if k == "skill"}
+    used.update(_skill_reads(c))
     out = []
     base = brain.root / "skills"
     try:
@@ -150,12 +153,22 @@ def _skills_never_used(brain: core.Brain, days: int) -> List[str]:
     return out
 
 
+def _skill_reads(counts):
+    seen = {}
+    for (kind, path), count in counts.items():
+        parts = path.split("/")
+        if kind in ("read", "partial") and len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md":
+            seen[parts[1]] = seen.get(parts[1], 0) + count
+    return seen
+
+
 def report(brain: core.Brain, days: int = 30) -> str:
     """Plain-text usage report, at most 40 lines."""
     try:
         c = counts(brain, days)
         lines: List[str] = []
-        reads = sorted(((n, t) for (k, t), n in c.items() if k == "read"), key=lambda x: (-x[0], x[1]))
+        reads = sorted(((n, t) for (k, t), n in c.items() if k == "read" and not t.startswith("skills/")),
+                       key=lambda x: (-x[0], x[1]))
         if reads:
             lines.append("Most read (%dd):" % days)
             lines.extend("  %d  %s" % (n, t) for n, t in reads[:10])
@@ -172,6 +185,12 @@ def report(brain: core.Brain, days: int = 30) -> str:
         skills = sorted(((n, t) for (k, t), n in c.items() if k == "skill"), key=lambda x: (-x[0], x[1]))
         if skills:
             lines.append("Skills used (%dd): %s" % (days, ", ".join("%s %d" % (t, n) for n, t in skills[:10])))
+        opened = sorted(_skill_reads(c).items(), key=lambda item: (-item[1], item[0]))
+        if opened:
+            lines.append("Skill file reads (including excerpts): " + ", ".join("%s %d" % x for x in opened[:10]))
+        excerpts = sum(n for (k, t), n in c.items() if k == "partial" and t.startswith("notes/"))
+        if excerpts:
+            lines.append("Note excerpts: %d" % excerpts)
         unused = _skills_never_used(brain, days)
         if unused:
             lines.append("Skills never used in %dd: %s" % (days, ", ".join(unused[:12]) + (" +%d more" % (len(unused) - 12) if len(unused) > 12 else "")))

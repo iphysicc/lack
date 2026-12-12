@@ -9,6 +9,7 @@
     lack approve remote SHA          approve the gated remote changes of that commit (the owner only)
     lack review [--ack]              show rules/ changes the owner has not reviewed; --ack after they have
     lack recall [WORDS ...]          related notes and decisions for this repository and task
+    lack recall --test               verify local examples and exact note names
     lack decisions AREA              active and rejected decisions for an area
     lack summary                     the session-start summary
     lack usage [--days N]            which notes and skills are actually read
@@ -114,9 +115,16 @@ def cmd_review(brain, args) -> int:
 
 
 def cmd_recall(brain, args) -> int:
-    from lacklib import recall
-    import os
-    print(recall.suggest(brain, " ".join(args.query), os.getcwd()) or "No related notes.")
+    from lacklib import hooks, recall
+    if args.test:
+        if args.query:
+            print("Use --test without a query.")
+            return 2
+        code, result = recall.benchmark(brain)
+        print(result)
+        return code
+    cwd = os.getcwd()
+    print(recall.suggest(brain, " ".join(args.query), hooks.repo_root(cwd) or cwd) or "No related notes.")
     return 0
 
 
@@ -245,7 +253,10 @@ def main(argv=None) -> int:
     s = sub.add_parser("sync"); s.add_argument("--quick", action="store_true"); s.add_argument("--session", default=""); s.set_defaults(fn=cmd_sync)
     s = sub.add_parser("approve"); s.add_argument("what", choices=["remote"]); s.add_argument("sha"); s.set_defaults(fn=cmd_approve)
     s = sub.add_parser("review"); s.add_argument("--ack", action="store_true"); s.set_defaults(fn=cmd_review)
-    s = sub.add_parser("recall"); s.add_argument("query", nargs="*"); s.set_defaults(fn=cmd_recall)
+    s = sub.add_parser("recall")
+    s.add_argument("--test", action="store_true")
+    s.add_argument("query", nargs="*")
+    s.set_defaults(fn=cmd_recall)
     s = sub.add_parser("decisions"); s.add_argument("area"); s.set_defaults(fn=cmd_decisions)
     s = sub.add_parser("summary"); s.set_defaults(fn=cmd_summary)
     s = sub.add_parser("usage"); s.add_argument("--days", type=int, default=30); s.set_defaults(fn=cmd_usage)

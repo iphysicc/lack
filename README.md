@@ -64,6 +64,30 @@ The hooks still run as your user: session start installs the brain's skills into
 
 ## Machine config (`.local/config.json`, never synced)
 
+`lack recall` uses the current repository when called without words. An explicit question must match
+the topic, even inside a repository. English and Turkish terms, current decisions and local aliases
+help rank the results. An absolute path or a path starting with `~/` takes precedence over a repository
+basename. Example config entries
+
+```json
+{
+  "recall_repos": {"~/mobile/client": "mobile", "~/web/client": "website"},
+  "recall_aliases": {"mobile": ["android app", "telefon uygulaması"]}
+}
+```
+
+Keep private examples in `.local/recall-cases.json`. Run `lack recall --test` to check the first
+result for each example and every exact note name. Use a null expectation for an unrelated query.
+Invalid or missing examples and mismatched results produce a nonzero exit status.
+
+```json
+[
+  {"query": "android app", "expect": "mobile"},
+  {"repo": "~/mobile/client", "expect": "mobile"},
+  {"query": "unrelated noise", "expect": null}
+]
+```
+
 | Key | Meaning |
 |---|---|
 | `english_only` | Lint non-English letters outside quotes (default `true`; models read English best). `lack init` sets it. |
@@ -82,7 +106,7 @@ Guard files, also in `.local/`:
 
 ## Commands
 
-`sh ~/lack/engine/lack --help` lists them all: `init`, `update`, `check`, `index`, `sync`, `approve`, `review`, `decisions`, `summary`, `usage`, `skills`, `setup`, `corrections`, `skilltest`, `hook`.
+`sh ~/lack/engine/lack --help` lists them all: `init`, `update`, `check`, `index`, `sync`, `approve`, `review`, `recall`, `decisions`, `summary`, `usage`, `skills`, `setup`, `corrections`, `skilltest`, `hook`.
 
 ## Updating the engine
 

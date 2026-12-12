@@ -75,7 +75,7 @@ class Recall(Base):
         self.assertLessEqual(len(out.encode()), 7200)
 
     def test_cd_reads(self):
-        mod = load("codex_paths", HOOK)
+        from lacklib import shell_reads as mod
         note = self.good_note("alpha")
         for sep in (";", "&&", "\n"):
             cmd = 'cd "brain" %s head -4 notes/alpha.md' % sep

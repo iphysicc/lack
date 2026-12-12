@@ -16,7 +16,6 @@ closed."""
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 
@@ -25,7 +24,6 @@ CLAUDE_MD = os.path.join(HOME, ".claude", "CLAUDE.md")
 GUARD_SENTINEL = "# bash-guard: end of file"
 IMPORT_RE = re.compile(r"^@([^\s]+)$")
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.M)
-READ_CMDS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "grep", "rg", "awk"}
 SYNC_BUDGET = 25        # seconds the engine may spend syncing at session start (hook timeout is 60 in hooks.json)
 BLOCK_TAIL = " Do not bypass (no wrapper script, no other tool); stop and ask the owner in the chat."
 
@@ -121,15 +119,15 @@ def compact_start(parts):
     full = "\n\n---\n\n".join(parts)
     if len(full.encode()) <= 7200:
         return full
-    result = ["Compact startup. Before acting, read the full machine rules and @ imports, "
-              "MEMORY.md and global decisions. Run lack summary for omitted alerts."]
+    result = ["Compact startup. Before acting, read the full machine rules and @ imports and "
+              "MEMORY.md (includes global decisions). Run lack summary for omitted alerts."]
     for part in parts:
         title, _, body = part.partition("\n\n")
-        budget = 3100 if title.startswith("## ~/") else 2300
+        budget = 320 if title.startswith("## ~/") else 5400
         if title.startswith("## MEMORY"):
             body = "Full index: ~/lack/MEMORY.md\n" + ", ".join(re.findall(
                 r"^- \[([^\]]+)\]\(notes/", body, re.M))
-            budget = 950
+            budget = 800
         if len(body.encode()) > budget:
             head = body.encode()[:budget].decode(errors="ignore")
             body = head.rpartition("\n")[0] + "\n[truncated; read full source]"
@@ -226,43 +224,6 @@ def patch_paths(patch, cwd):
     return out
 
 
-def read_paths(cmd, cwd, root):
-    """Brain Markdown files a read-only shell command names (cat/sed/head ... ~/lack/notes/x.md): Codex has no
-    Read tool, so these stand in for it (usage log, an area's decisions on first read)."""
-    found = []
-    base = cwd or HOME
-    try:
-        lexer = shlex.shlex((cmd or "").replace("\n", ";"), posix=True, punctuation_chars=";&|")
-        lexer.whitespace_split = True
-        lexer.whitespace = " \t\r\n"
-        lexer.commenters = ""
-        segments = [[]]
-        for word in lexer:
-            if word in ("&&", "||", ";", "|", "&", "\n"):
-                segments.append([])
-            else:
-                segments[-1].append(word)
-    except ValueError:
-        return []
-    for words in segments:
-        if not words:
-            continue
-        if words[0] == "cd":
-            target = os.path.expanduser(words[-1].replace("$HOME", HOME, 1)) if len(words) > 1 else HOME
-            path = os.path.join(base, target)
-            if os.path.isdir(path):
-                base = os.path.realpath(path)
-            continue
-        if os.path.basename(words[0]) not in READ_CMDS:
-            continue
-        for w in words[1:]:
-            if w.startswith("-") or not w.endswith(".md"):
-                continue
-            p = os.path.expanduser(w.replace("$HOME", HOME, 1))
-            p = os.path.realpath(p if os.path.isabs(p) else os.path.join(base, p))
-            if p.startswith(os.path.realpath(root) + os.sep) and p not in found:
-                found.append(p)
-    return found
 
 
 def post_tool(data):
@@ -276,7 +237,6 @@ def post_tool(data):
         events = [dict(base, tool="Write", file_path=p) for p in patch_paths(cmd, base["cwd"])]
     elif tool == "Bash":
         events = [dict(base, tool="Bash", command=cmd)]
-        events += [dict(base, tool="Read", file_path=p) for p in read_paths(cmd, base["cwd"], root)]
     texts = []
     for ev in events:
         ctx, _, _ = run_engine(root, "post-tool", ev, timeout=14)

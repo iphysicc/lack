@@ -64,20 +64,22 @@ What was decided, why, and what would reopen it.
 ```
 - `status`: `active`, `rejected` (an idea that must not be proposed again) or `superseded`. A rejected decision's `description` starts with `Rejected:` and names the idea that must not come back, never the choice that was kept: it is shown as `REJECTED <name> — <description>`.
 - `area`: a note name, `global`, or `lack`. `source`: `owner` (the owner decided) or `agent` (your own call).
-- To change a decision, write the new file with `supersedes: <old name>`, and set the old file to `status: superseded` with `superseded_by: <new name>`.
+- To change a decision, write the new file with `supersedes: <old name>` (comma-separated names for multiple predecessors). Set each old file to `status: superseded` with `superseded_by: <new name>`. Preserve any parts that still apply.
+- If an active decision retires a feature across areas, add `retires: feature name, older name` under metadata. Use specific phrases. Full checks flag other active decision descriptions mentioning those phrases. Review the matches before changing anything.
 - Record a decision only when it constrains future work. Small reversible choices go nowhere.
 - Write the area's note first, then its decisions (a decision's `area` must name an existing note). Do not list or link an area's decisions in its note: the engine shows them whenever the note is read.
 
 ## Engine
-- `lack recall [topic words]` ranks the current repository, topic words and direct wiki links. Read the suggested notes for the full decisions. Startup and the first edit in a repository can also suggest notes. Set `recall_repos` in `.local/config.json` to map repository basenames to note names.
+- `lack recall [topic words]` ranks English and Turkish terms, current decisions and direct wiki links. Read the suggested notes for full decisions. An explicit task takes precedence over repository hints. In `.local/config.json`, `recall_repos` maps absolute paths, home-relative paths or basenames to note names. `recall_aliases` maps note names to lists of alternate phrases.
+- `lack recall --test` requires `.local/recall-cases.json`, a list of objects with `query` or `repo` and `expect` (first note name or null for no result). It checks every exact note name as well.
 - Set `review_days` under metadata for a note or machine note to override its freshness window (1-3650 days). Local `stale_days` maps note stems or directory names to days, default 60. Explicit `review_at` dates stay independent.
 - Full checks flag matching statements with opposite directives across notes, rules and current decisions. Review these by hand. Paraphrases and implicit contradictions still need review.
 - `lack check` lints the whole brain; a hook runs the fast form after each edit and reports findings to you. Fix them before finishing.
 - `lack index` rebuilds `MEMORY.md`. Hooks do this for you.
 - `lack decisions <area>` lists an area's active and rejected decisions.
 - `lack sync` commits and pushes. The stop hook commits only the files your session wrote; files changed through Bash, or by the owner in Obsidian, are committed once they have been still for two minutes. A file another live session wrote is left to that session, until someone else changes it afterwards.
-- `lack usage` shows which notes and skills are read. A note nobody reads is a candidate for merging or deletion, after you check why.
-- `lack corrections` lists moments in past sessions where the owner corrected the agent. Candidates include local Codex JSONL and Antigravity SQLite user turns where supported. Only Claude transcripts support automatic recognition of rule writes. They are candidates for rules: propose, never write from the list alone.
+- `lack usage` reports shell excerpts, skill file reads and skill invocations separately. Check why before treating a note as unused.
+- `lack corrections` finds candidate corrections in supported local transcripts. Claude records rule writes in the transcript. For Codex and Antigravity, the engine associates the preceding user turn with a same-session rule write logged by the hook. This is a heuristic. Propose changes and never write from the list alone.
 - `lack skilltest <skill>` starts real isolated sessions with the prompts in `skills/<skill>/triggers.json` and reports whether the skill loaded. Run it after changing a skill's `description`.
 - The monthly sweep that ties these together is the `lack-sweep` skill.
 

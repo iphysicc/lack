@@ -304,8 +304,7 @@ def _check_decision(n: core.Note, ctx: _Ctx) -> List[Finding]:
     if n.get("source") not in core.DECISION_SOURCES:
         f.append(Finding(rel, "decision-source", "Missing or invalid `source: %s`. Use one of: %s."
                          % (_s(n.get("source")) or "(none)", ", ".join(sorted(core.DECISION_SOURCES)))))
-    sup = n.get("supersedes")
-    if sup:
+    for sup in filter(None, map(str.strip, n.get("supersedes").split(","))):
         other = ctx.decisions.get(sup)
         if other is None:
             f.append(Finding(rel, "decision-chain", "`supersedes: %s` names no decision. Fix the name or remove the field." % _s(sup)))
@@ -313,12 +312,22 @@ def _check_decision(n: core.Note, ctx: _Ctx) -> List[Finding]:
             f.append(Finding(rel, "decision-chain", (
                 "`supersedes: %s` but %s does not say so. In it set `status: superseded` and `superseded_by: %s`."
                 % (_s(sup), _s(other.rel), _s(n.name)))))
+    if status != "superseded" and n.get("superseded_by"):
+        f.append(Finding(rel, "decision-chain", "Only superseded decisions may have a successor."))
     if status == "superseded":
         by = n.get("superseded_by")
         if not by:
             f.append(Finding(rel, "decision-chain", "`status: superseded` needs `superseded_by: <decision name>`. Add it."))
         elif by not in ctx.decisions:
             f.append(Finding(rel, "decision-chain", "`superseded_by: %s` names no decision. Fix the name." % _s(by)))
+        else:
+            seen = {n.name}
+            while by in ctx.decisions:
+                if by in seen:
+                    f.append(Finding(rel, "decision-chain", "Cycle in superseded_by links."))
+                    break
+                seen.add(by)
+                by = ctx.decisions[by].get("superseded_by")
     return f
 
 
@@ -618,6 +627,8 @@ def _check(brain: core.Brain, fast: bool, only: Optional[Iterable[str]]) -> List
     if not fast and only_set is None:
         out.extend(_check_repo_maps(cfg))
         from . import recall
+        for rel, other in recall.retired_mentions(notes):
+            out.append(Finding(rel, "retired-topic", "Current text mentions a topic retired by %s. Review both." % _s(other)))
         for rel, other in sorted(set(recall.conflicts(notes))):
             out.append(Finding(rel, "contradiction", "Opposite statements in this file and %s. Review both." % _s(other)))
 

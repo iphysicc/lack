@@ -170,7 +170,7 @@ class PostToolUse(Base):
         self.assertEqual(self.post("Bash", "cat notes/gamma.md"), "")            # once per session
 
     def test_read_paths_only_brain_markdown_and_read_commands(self):
-        mod = load("codex_hook2", HOOK)
+        from lacklib import shell_reads as mod
         r = str(self.root)
         got = mod.read_paths("cat notes/a.md /etc/x.md && rm notes/b.md | head -5 %s/me/p.md" % r, r, r)
         self.assertEqual(got, [os.path.join(r, "notes", "a.md"), os.path.join(r, "me", "p.md")])

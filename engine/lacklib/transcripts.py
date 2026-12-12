@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 
@@ -94,7 +95,8 @@ def turns(cutoff):
             try:
                 if path.is_symlink() or not path.is_file() or path.stat().st_mtime < cutoff:
                     continue
+                session = re.sub(r"^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-", "", path.stem)
                 for ts, text in reader(path):
-                    yield agent, path.stem[-8:], ts, text
+                    yield agent, session, ts, text
             except (OSError, sqlite3.Error):
                 continue

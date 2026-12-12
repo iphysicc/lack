@@ -8,13 +8,13 @@ this directory belongs to (`engine/lack hook <event> --normalized`, or `engine/g
 |---|---|
 | SessionStart | Prints `~/.claude/CLAUDE.md` (`@path` imports expanded), the engine's session-start context, then `MEMORY.md` as it is on disk afterwards. Codex adds plain stdout to the context. |
 | PreToolUse (`Bash`) | Runs the bash guard. Exits 0 only when the guard ran and printed nothing; everything else is exit 2 (block). An "ask" also blocks: Codex runs an "ask" without prompting. |
-| PostToolUse (`Bash`, `apply_patch`) | `apply_patch` becomes one Write event per file in the patch; `Bash` is a Bash event, plus a Read event for each brain Markdown file a `cat`/`sed`/`head`/... names (Codex has no Read tool). |
+| PostToolUse (`Bash`, `apply_patch`) | `apply_patch` becomes one Write event per file. The engine handles shell reads in the same Bash event for all three adapters. |
 | Stop | Quick sync. A blocked file this session wrote continues the turn once (exit 2). |
 | PreCompact, SessionEnd | As in Claude Code. |
 
 When startup exceeds 7200 UTF-8 bytes the adapter emits a bounded overview and explicit instructions to
 read the full rules, index and summary. Small sessions keep the full text. The shell read detector handles
-literal directory changes and quoted paths. For expansions, pipelines with subshells or scripts, explicitly
+literal directory changes, quoted paths and simple brace lists like `notes/{one,two}.md`. For other expansions, pipelines with subshells or scripts, explicitly
 run `lack decisions AREA`.
 
 Sessions are named `codex_<session_id>`.

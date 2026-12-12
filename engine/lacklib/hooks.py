@@ -422,9 +422,9 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
     parts.extend(sync_msgs)
     if ev.cwd and os.path.isdir(ev.cwd):
         from . import recall
-        hint = recall.suggest(brain, "", repo_root(ev.cwd) or ev.cwd)
+        hint = recall.suggest(brain, "", repo_root(ev.cwd) or ev.cwd, limit=850)
         if hint:
-            parts.append(hint[:850] + ("..." if len(hint) > 850 else ""))
+            parts.append(hint)
     parts.extend(skill_msgs)
     delta = _index_delta(old_index, _read_text(brain.abs(core.INDEX_FILE)))
     if delta:
@@ -506,6 +506,9 @@ def _post_write(brain: core.Brain, ev: core.Event) -> str:
         parts.append(FIX_NOW)
     top = rel.split("/", 1)[0]
     if top == "rules":
+        if ev.agent in ("codex", "antigravity") and ev.session:
+            from . import usage
+            usage.log(brain, ev.session, "rule-write", rel)
         parts.append(RULES_CHANGED)
     elif not core.is_free_path(rel):
         key = "gated:" + top
@@ -563,7 +566,7 @@ def _post_bash(brain: core.Brain, ev: core.Event) -> str:
     return "\n".join(parts)
 
 
-def _post_read(brain: core.Brain, ev: core.Event) -> str:
+def _post_read(brain: core.Brain, ev: core.Event, partial=False) -> str:
     path = _event_path(ev)
     if not path:
         return ""
@@ -571,7 +574,7 @@ def _post_read(brain: core.Brain, ev: core.Event) -> str:
     if rel is None or rel == core.INDEX_FILE or rel.split("/", 1)[0] in READ_IGNORED_TOP:
         return ""
     from . import usage
-    usage.log(brain, ev.session, "read", rel)
+    usage.log(brain, ev.session, "partial" if partial else "read", rel)
     parts = rel.split("/")
     if len(parts) == 2 and parts[0] == "notes" and parts[1].endswith(".md"):
         area = parts[1][:-3]
@@ -589,7 +592,14 @@ def _post_tool(brain: core.Brain, ev: core.Event) -> str:
     if tool == "Read":
         return _post_read(brain, ev)
     if tool == "Bash":
-        return _post_bash(brain, ev)
+        parts = [_post_bash(brain, ev)]
+        if ".md" in ev.command:
+            from dataclasses import replace
+            from .shell_reads import read_paths
+            for path, partial in read_paths(ev.command, ev.cwd, str(brain.root), kinds=True):
+                if os.path.isfile(path):
+                    parts.append(_post_read(brain, replace(ev, file_path=path), partial))
+        return "\n".join(p for p in parts if p)
     if tool in WRITE_TOOLS:
         return _post_write(brain, ev)
     if tool == "Skill":

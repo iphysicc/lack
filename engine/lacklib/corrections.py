@@ -198,6 +198,32 @@ def _scan_rule_writes(brain, cutoff: float, now: float, files: List[Path]) -> li
     return out
 
 
+def _adapter_turns(brain, cutoff, now):
+    """Associate rule-write receipts with the preceding turn of the same session only."""
+    from . import transcripts, check, usage
+    writes = {}
+    for when, session, kind, _ in usage._rows(brain):
+        if kind == "rule-write" and cutoff <= when <= now:
+            writes.setdefault(session, []).append(when)
+    turns = {}
+    for agent, session, stamp, raw in transcripts.turns(cutoff):
+        ts = stamp if isinstance(stamp, int) else _parse_ts(stamp)
+        if ts is None or ts < cutoff or ts > now + 86400:
+            continue
+        text = _human_text({"type": "user", "message": {"content": raw}})
+        if text and check.scan_blocking("notes/candidate.md", text):
+            text = None
+        turns.setdefault((agent, session), {})[int(ts), text] = ts
+    for (agent, session), events in turns.items():
+        key = ("codex_" if agent == "codex" else "agy_") + session
+        end = float("inf")
+        for (start, text), ts in sorted(events.items(), key=lambda e: e[1], reverse=True):
+            if text:
+                done = any(start <= t < end for t in writes.get(key, ()))
+                yield ts, session[-8:], agent, text, done
+            end = start
+
+
 def recorded(brain, days: int = 30, projects_dir: Optional[Path] = None) -> List[Recorded]:
     """Human messages that a rules/ write followed (corrections already turned into rules), newest first,
     each with whether the current phrase list matches it. Covers the whole window. Read-only; never raises."""
@@ -207,6 +233,9 @@ def recorded(brain, days: int = 30, projects_dir: Optional[Path] = None) -> List
         res = _phrase_res(brain)
         files = _session_files(_projects_dir(projects_dir))
         rows = _scan_rule_writes(brain, cutoff, now, files)
+        if projects_dir is None:
+            rows.extend((ts, session, agent, text) for ts, session, agent, text, done
+                        in _adapter_turns(brain, cutoff, now) if done)
         rows.sort(key=lambda r: r[0], reverse=True)
         return [Recorded(when=datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), session=stem[:8], project=proj,
                          matched=_match(text, res) is not None, text=core.safe_text(text, limit=TEXT_LIMIT, quote=False))
@@ -257,19 +286,12 @@ def find(brain, days: int = 30, projects_dir: Optional[Path] = None, limit: int 
         except Exception:
             continue
     if projects_dir is None:
-        from . import transcripts, check
-        seen = set()
-        for agent, session, stamp, raw in transcripts.turns(cutoff):
-            ts = stamp if isinstance(stamp, int) else _parse_ts(stamp)
-            if ts is None or ts < cutoff or ts > now + 86400 or (since_mark and ts <= floor):
-                continue
-            text = _human_text({"type": "user", "message": {"content": raw}})
-            if not text or (agent, session, int(ts), text) in seen:
+        for ts, session, agent, text, done in _adapter_turns(brain, cutoff, now):
+            if done or (since_mark and ts <= floor):
                 continue
             phrase = _match(text, res)
-            if not phrase or check.scan_blocking("notes/candidate.md", text):
+            if not phrase:
                 continue
-            seen.add((agent, session, int(ts), text))
             found.append((ts, Candidate(datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
                                         session, agent, phrase, core.safe_text(text, TEXT_LIMIT, quote=False))))
     found.sort(key=lambda x: x[0], reverse=True)
