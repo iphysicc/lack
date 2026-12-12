@@ -67,7 +67,15 @@ The hooks still run as your user: session start installs the brain's skills into
 `lack recall` uses the current repository when called without words. An explicit question must match
 the topic, even inside a repository. English and Turkish terms, current decisions and local aliases
 help rank the results. An absolute path or a path starting with `~/` takes precedence over a repository
-basename. Example config entries
+basename.
+
+To find current decisions by their recorded date, try `lack recall yesterday billing` or
+`lack recall "dünkü ödeme kararları"`. You can use today, yesterday, a number of days ago,
+last week (Monday through Sunday) or one ISO date. Relative dates use the machine's calendar.
+When the date is unclear or no matching decision exists, suggested notes are leads only.
+This search never uses chat logs or treats a file edit as a decision.
+
+Example config entries
 
 ```json
 {

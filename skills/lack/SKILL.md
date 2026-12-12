@@ -72,6 +72,7 @@ What was decided, why, and what would reopen it.
 ## Engine
 - `lack recall [topic words]` ranks English and Turkish terms, current decisions and direct wiki links. Read the suggested notes for full decisions. An explicit task takes precedence over repository hints. In `.local/config.json`, `recall_repos` maps absolute paths, home-relative paths or basenames to note names. `recall_aliases` maps note names to lists of alternate phrases.
 - `lack recall --test` requires `.local/recall-cases.json`, a list of objects with `query` or `repo` and `expect` (first note name or null for no result). It checks every exact note name as well.
+- For questions about past decisions, include one date in `lack recall` (today, yesterday, last week, N days ago or YYYY-MM-DD, also in Turkish). Dates come from current decision filenames in the local calendar. Suggested topics without a matching decision are leads only. Ask which subject the owner meant if several remain plausible.
 - Set `review_days` under metadata for a note or machine note to override its freshness window (1-3650 days). Local `stale_days` maps note stems or directory names to days, default 60. Explicit `review_at` dates stay independent.
 - Full checks flag matching statements with opposite directives across notes, rules and current decisions. Review these by hand. Paraphrases and implicit contradictions still need review.
 - `lack check` lints the whole brain; a hook runs the fast form after each edit and reports findings to you. Fix them before finishing.

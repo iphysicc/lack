@@ -148,3 +148,100 @@ class Quality(Base):
         self.good_note("other")
         self.write(".local/config.json", '{"recall_aliases":{"other":["client"]}}')
         self.assertEqual(self.names("client")[0], "client")
+
+    def test_inflected_turkish_queries(self):
+        examples = {
+            "providers": ("Network upstreams", ["ağ sağlayıcılarına bakalım", "ağ sağlayıcılarımızı kontrol et"]),
+            "plans": ("Cancel subscription", ["üyeliğimi nasıl iptal ediyorum", "aboneliğimi iptal etmek istiyorum"]),
+            "accounts": ("Forgot password", ["şifremi unuttum", "parolamı unuttum", "şifreyi unuttum"]),
+            "team-mobile": ("Team mobile app", ["ekip mobildeki hatalar"]),
+            "client": ("App settings", ["uygulamasının ayarları"]),
+        }
+        for name, (desc, _) in examples.items():
+            self.good_note(name, desc=desc)
+        for name, (_, queries) in examples.items():
+            for query in queries:
+                with self.subTest(query=query):
+                    self.assertEqual(self.names(query)[:1], [name])
+
+    def dated_notes(self):
+        self.good_note("alpha")
+        self.good_note("beta")
+        self.decision("2026-12-30-first", "alpha", "Sell blue packs")
+        self.decision("2026-12-31-second", "beta", "Sell red packs")
+        self.decision("2026-12-31-old", "alpha", "Sell retired packs", status="superseded")
+        self.decision("2027-01-01-other", "beta", "Change theme")
+
+    @mock.patch("lacklib.core.today", return_value="2027-01-01")
+    def test_date_match_never_revives_old_decisions(self, _):
+        self.dated_notes()
+        for query in ("dünkü paket mevzusu ne oldu", "yesterday's packs", "dün paketler"):
+            result = recall.suggest(self.brain, query)
+            self.assertIn("2026-12-31", result)
+            self.assertIn("red packs", result)
+            self.assertNotIn("retired", result)
+            self.assertNotIn("Change theme", result)
+            self.assertNotIn("blue packs", result)
+        self.assertIn("blue packs", recall.suggest(self.brain, "iki gün önceki paketler"))
+        self.assertIn("blue packs", recall.suggest(self.brain, "2026-12-30 packs"))
+
+    @mock.patch("lacklib.core.today", return_value="2027-01-01")
+    def test_date_miss_shows_choices_without_claiming_a_match(self, _):
+        self.dated_notes()
+        text = recall.suggest(self.brain, "bugünkü paket mevzusu")
+        self.assertIn("No matching", text)
+        self.assertIn("alpha.md", text)
+        self.assertIn("beta.md", text)
+        self.assertNotIn("ACTIVE", text)
+        self.assertNotIn("red packs", text)
+        self.assertEqual(self.names("dün akşam ne yedik"), [])
+        self.assertEqual(self.names("dünkü paketler alpha"), ["alpha"])
+
+    @mock.patch("lacklib.core.today", return_value="2027-01-04")
+    def test_last_week_has_calendar_boundaries(self, _):
+        self.dated_notes()
+        self.decision("2027-01-04-today", "alpha", "Sell green packs")
+        for query in ("geçen haftaki paketler", "last week's packs"):
+            text = recall.suggest(self.brain, query)
+            self.assertIn("red packs", text)
+            self.assertIn("blue packs", text)
+            self.assertNotIn("green packs", text)
+
+    @mock.patch("lacklib.core.today", return_value="2027-01-01")
+    def test_calendar_recap_and_unrelated_questions(self, _):
+        self.dated_notes()
+        self.assertIn("red packs", recall.suggest(self.brain, "Dün hangi kararları aldık?"))
+        self.assertIn("red packs", recall.suggest(self.brain, "dün ne yaptık"))
+        self.assertIn("red packs", recall.suggest(self.brain, "dün alınan kararlar"))
+        self.assertIn("blue packs", recall.suggest(self.brain, "2026-12-30"))
+        self.assertIn("Change theme", recall.suggest(self.brain, "today's decisions"))
+        self.assertEqual(self.names("bugün hava nasıl"), [])
+        for q in ("2027-02-31 alpha", "yesterday and today alpha"):
+            result = recall.suggest(self.brain, q)
+            self.assertIn("Possible topics only", result)
+            self.assertNotIn("ACTIVE", result)
+
+    @mock.patch("lacklib.core.today", return_value="2027-01-01")
+    def test_avoid_date_matches_from_sibling_topics(self, _):
+        self.good_note("store-packs")
+        self.good_note("other")
+        self.decision("2026-12-30-first", "store-packs", "Sell store packs")
+        self.decision("2026-12-31-next", "store-packs", "Change store theme")
+        self.decision("2026-12-31-other", "other", "Other packs are free")
+        self.write(".local/config.json", '{"recall_aliases":{"store-packs":["store packages"]}}')
+        text = recall.suggest(self.brain, "yesterday store packs")
+        self.assertIn("No matching", text)
+        self.assertNotIn("theme", text)
+        self.assertNotIn("other.md", text)
+        self.assertIn("Other packs", recall.suggest(self.brain, "dünkü paketler"))
+
+    @mock.patch("lacklib.core.today", return_value="2027-01-01")
+    def test_dated_alias_with_additional_topic(self, _):
+        self.good_note("shopdesk")
+        self.decision("2026-12-30-sales", "shopdesk", "New packages are available")
+        self.decision("2026-12-30-layout", "shopdesk", "Update the shop layout")
+        self.write(".local/config.json", '{"recall_aliases":{"shopdesk":["shop desk"]}}')
+        self.assertIn("New packages", recall.suggest(self.brain, "shop desk decisions two days ago"))
+        text = recall.suggest(self.brain, "shop desk paketleri iki gün önce")
+        self.assertIn("New packages", text)
+        self.assertNotIn("layout", text)
