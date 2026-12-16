@@ -32,7 +32,7 @@ Never state the same fact in two places; link with `[[name]]` instead.
 7. **Secrets:** never a value, token or password. Write the file path and the key name. Nothing the owner wants private.
 
 ## Format
-Every file starts with frontmatter. `name` equals the file name; `description` is one line (max 200 chars) written for recall: it is the only thing the index shows.
+Every file starts with frontmatter. `name` equals the file name; `description` is one line (max 200 chars) written for recall: `lack recall` ranks by it and the index shows nothing else of the note (with `compact_index` on, the index lists names only and the description is reached through `lack recall`).
 
 ```markdown
 ---

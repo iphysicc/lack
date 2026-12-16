@@ -2354,6 +2354,28 @@ class OtherSessionsClaimVsLaterWrites(EnvCase):
         os.utime(env.a.abs("notes/shared.md"), (old, old))
         self.assertEqual(sync.sync(env.a, "C", quick=True).committed, ["notes/shared.md"])
 
+    def test_a_deletion_after_another_sessions_write_is_committed(self):
+        # Seen live: session A wrote two files and committed them; a different session then removed them with
+        # `git rm`. The deletion stayed staged for as long as A's trace looked live, because a missing file
+        # counted as "unchanged since A's write".
+        env = self.fresh()
+        put(env.a, "notes/gone.md", "A's text\n", age=3600)
+        self.write_trace(env, "A", "notes/gone.md", age=3600)
+        self.assertEqual(sync.sync(env.a, "A", quick=True).committed, ["notes/gone.md"])
+        git(env.a.root, "rm", "-q", "notes/gone.md")
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, ["notes/gone.md"])
+        self.assertNotIn("notes/gone.md", git(env.a.root, "ls-files"))
+        self.assertEqual(git(env.a.root, "status", "--porcelain"), "")
+
+    def test_an_unstaged_deletion_after_another_sessions_write_is_committed_too(self):
+        env = self.fresh()
+        put(env.a, "notes/gone.md", "A's text\n", age=3600)
+        self.write_trace(env, "A", "notes/gone.md", age=3600)
+        self.assertEqual(sync.sync(env.a, "A", quick=True).committed, ["notes/gone.md"])
+        os.remove(str(env.a.abs("notes/gone.md")))
+        self.assertEqual(sync.sync(env.a, "C", quick=True).committed, ["notes/gone.md"])
+        self.assertNotIn("notes/gone.md", git(env.a.root, "ls-files"))
+
     def test_the_other_sessions_own_uncommitted_write_is_still_held(self):
         env = self.fresh()
         put(env.a, "notes/theirs.md", "A is mid-turn\n", age=core.SETTLE_SECONDS + 500)

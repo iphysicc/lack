@@ -49,7 +49,7 @@ STOP_BLOCKED_TAIL = (
 TRUNCATED = "... (truncated; run: lack check)"
 
 DESC_STALE = (
-    'You changed %s but its description still reads: "%s". The index shows only that line: update it if it '
+    'You changed %s but its description still reads: "%s". Recall and the index go by that line: update it if it '
     "no longer says what the note answers."
 )
 DESC_NOTE_DIRS = frozenset(("notes", "me", "machines"))
@@ -516,12 +516,25 @@ def _post_write(brain: core.Brain, ev: core.Event) -> str:
             _note(brain, ev.session, key)
             parts.append("%s is gated: the other machine will ask the owner to approve this change before "
                          "merging it. Tell them." % _clean(rel, 200))
+    if top == "skills":
+        parts.extend(_reinstall_skills(brain))
     stale = _stale_description(brain, ev, rel, rows)
     if stale:
         parts.append(stale)
     if ev.session and rel in core.claimed_by_others(brain, ev.session):
         parts.append("Another live session also edited %s; re-read it before further edits." % _clean(rel, 200))
     return "\n".join(parts)
+
+
+def _reinstall_skills(brain: core.Brain) -> List[str]:
+    """Refresh the installed skill copies after a source edit, so sessions that load the skill before the
+    next session start do not get the old text. The installer returns a line only for something it could
+    not install, so a clean refresh says nothing."""
+    try:
+        from . import setup
+        return list(setup.install_skills(brain))
+    except Exception as e:  # noqa: BLE001
+        return ["lack: refreshing the installed skills failed: %s: %s" % (type(e).__name__, _clean(e, 200))]
 
 
 def _post_write_outside(brain: core.Brain, ev: core.Event, path: str) -> str:
@@ -558,6 +571,9 @@ def _post_bash(brain: core.Brain, ev: core.Event) -> str:
         parts.extend(_track_repo(brain, ev.session, r, rows))
     if in_brain:
         from . import check, index
+        # The candidates are directories, not the files a command wrote, so a shell edit under skills/ cannot
+        # be told apart here: refresh on every brain write (unchanged skills are skipped, cheaper than the check).
+        parts.extend(_reinstall_skills(brain))
         index.write_index(brain)
         findings = check.check(brain, fast=True)
         if findings:

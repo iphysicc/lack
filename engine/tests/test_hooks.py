@@ -220,8 +220,8 @@ class PostToolWrite(Base):
         self.commit("notes/n.md", note_text("n", desc="untested flow"))
         self.write("notes/n.md", note_text("n", desc="untested flow").replace("body", "body changed"))
         out = self.write_ev("notes/n.md")
-        self.assertIn('You changed notes/n.md but its description still reads: "untested flow". The index shows '
-                      "only that line: update it if it no longer says what the note answers.", out.context)
+        self.assertIn('You changed notes/n.md but its description still reads: "untested flow". Recall and '
+                      "the index go by that line: update it if it no longer says what the note answers.", out.context)
         self.assertFalse(self.nudge(self.write_ev("notes/n.md")))
         self.assertTrue(self.nudge(self.write_ev("notes/n.md", session="s2")))
 
@@ -255,6 +255,43 @@ class PostToolWrite(Base):
         self.write("notes/n.md", note_text("n").replace("body", "other"))
         with mock.patch.object(core.Brain, "git", side_effect=OSError("boom")):
             self.assertFalse(self.nudge(self.write_ev("notes/n.md")))
+
+    def test_skill_source_edit_refreshes_the_installed_copy_at_once(self):
+        # Seen live: a skill edited mid-day kept its old text in the installed copy until the next session start.
+        src = "---\nname: demo\ndescription: d\n---\n%s\n"
+        installed = self.home / ".claude" / "skills" / "demo" / "SKILL.md"
+        self.write("skills/demo/SKILL.md", src % "first")
+        self.write_ev("skills/demo/SKILL.md")
+        self.assertIn("first", installed.read_text(encoding="utf-8"))
+        self.write("skills/demo/SKILL.md", src % "second")
+        out = self.write_ev("skills/demo/SKILL.md")
+        self.assertIn("second", installed.read_text(encoding="utf-8"))
+        self.assertNotIn("refreshing the installed skills failed", out.context)
+
+    def test_a_skill_the_installer_leaves_out_is_reported(self):
+        foreign = self.home / ".claude" / "skills" / "demo"
+        foreign.mkdir(parents=True)
+        (foreign / "SKILL.md").write_text("someone else's\n", encoding="utf-8")
+        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: d\n---\nbody\n")
+        out = self.write_ev("skills/demo/SKILL.md")
+        self.assertIn("was not installed by lack, left untouched", out.context)
+        self.assertEqual((foreign / "SKILL.md").read_text(encoding="utf-8"), "someone else's\n")
+
+    def test_a_shell_edit_under_skills_refreshes_the_installed_copy(self):
+        src = "---\nname: demo\ndescription: d\n---\n%s\n"
+        installed = self.home / ".claude" / "skills" / "demo" / "SKILL.md"
+        self.write("skills/demo/SKILL.md", src % "first")
+        self.post("Bash", command="sed -i s/a/b/ skills/demo/SKILL.md", cwd=str(self.root))
+        self.assertIn("first", installed.read_text(encoding="utf-8"))
+        self.write("skills/demo/SKILL.md", src % "second")
+        self.post("Bash", command="cd skills && touch demo/SKILL.md", cwd=str(self.root))
+        self.assertIn("second", installed.read_text(encoding="utf-8"))
+
+    def test_a_failed_skill_refresh_is_reported_not_raised(self):
+        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: d\n---\nbody\n")
+        with mock.patch("lacklib.setup.install_skills", side_effect=OSError("disk")):
+            out = self.write_ev("skills/demo/SKILL.md")
+        self.assertIn("refreshing the installed skills failed: OSError", out.context)
 
     def test_gated_notice_once_per_dir(self):
         self.write("engine/x.py", "x = 1\n")

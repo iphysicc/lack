@@ -556,8 +556,8 @@ def _choose(brain: core.Brain, session: str, entries) -> Tuple[List[str], List[s
     both, or changed after this session's last write) is taken when settled.
 
     Another session's claim holds a path back only while that session's traced write is still the
-    newest change to the file. Once someone else has changed it afterwards the path falls to the
-    settle rule. Without this a session that ended without its session-end hook (a killed process,
+    newest change to the file. Once someone else has changed or deleted it afterwards the path falls
+    to the settle rule. Without this a session that ended without its session-end hook (a killed process,
     a harness with no such hook) would keep every file it ever wrote from being committed after a
     later edit, for as long as its trace looks live.
     """
@@ -592,7 +592,9 @@ def _choose(brain: core.Brain, session: str, entries) -> Tuple[List[str], List[s
             mine, theirs = k in last, k in others
             if mine and not theirs and _covered(brain, p, last[k]):
                 continue
-            if theirs and not mine and _covered(brain, p, others[k]):
+            # A deleted path cannot be the other session's write any more: someone removed it afterwards, so
+            # it falls to the settle rule like any later change (a deletion counts as settled).
+            if theirs and not mine and os.path.lexists(brain.abs(p)) and _covered(brain, p, others[k]):
                 ok = False
                 break
             if not _settled(brain, p, now):       # unclaimed, claimed by both, or written by someone else since
