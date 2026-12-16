@@ -64,6 +64,13 @@ The hooks still run as your user: session start installs the brain's skills into
 
 ## Machine config (`.local/config.json`, never synced)
 
+Set `"compact_index": true` in `.local/config.json` to list note names on startup and load
+descriptions through recall only. Global decisions and rejections stay visible. Run `lack index`
+after switching. Full checks scan other notes, skills, rules and active decisions for retired
+phrases. The owning note can describe its own retirement. For obsolete statements anywhere,
+set `"obsolete_claims": {"store": ["store is still in test mode"]}` locally. Matches are literal,
+case-insensitive review hints and never rewrite memory.
+
 `lack recall` uses the current repository when called without words. An explicit question must match
 the topic, even inside a repository. English and Turkish terms, current decisions and local aliases
 help rank the results. An absolute path or a path starting with `~/` takes precedence over a repository

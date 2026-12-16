@@ -125,8 +125,10 @@ def compact_start(parts):
         title, _, body = part.partition("\n\n")
         budget = 320 if title.startswith("## ~/") else 5400
         if title.startswith("## MEMORY"):
-            body = "Full index: ~/lack/MEMORY.md\n" + ", ".join(re.findall(
-                r"^- \[([^\]]+)\]\(notes/", body, re.M))
+            names = ", ".join(re.findall(r"^- \[([^\]]+)\]\(notes/", body, re.M))
+            if not names:
+                names = body.partition("## Notes\n")[2].partition("\n")[0]
+            body = "Full index: ~/lack/MEMORY.md\n" + names
             budget = 800
         if len(body.encode()) > budget:
             head = body.encode()[:budget].decode(errors="ignore")

@@ -627,7 +627,7 @@ def _check(brain: core.Brain, fast: bool, only: Optional[Iterable[str]]) -> List
     if not fast and only_set is None:
         out.extend(_check_repo_maps(cfg))
         from . import recall
-        for rel, other in recall.retired_mentions(notes):
+        for rel, other in recall.retired_mentions(notes, cfg.get("obsolete_claims")):
             out.append(Finding(rel, "retired-topic", "Current text mentions a topic retired by %s. Review both." % _s(other)))
         for rel, other in sorted(set(recall.conflicts(notes))):
             out.append(Finding(rel, "contradiction", "Opposite statements in this file and %s. Review both." % _s(other)))

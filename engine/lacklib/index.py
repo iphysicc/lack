@@ -98,10 +98,17 @@ def render_decisions(brain: core.Brain, area: str) -> str:
 def render_from_notes(brain: core.Brain, notes: List[Note]) -> str:
     """Render MEMORY.md from already loaded notes (lets `check` avoid a second read)."""
     sections: List[str] = [HEADER]
+    compact = brain.config().get("compact_index") is True
+    if compact:
+        sections.append("Use `lack recall <topic>` for context, then read the relevant note and decisions.")
     for title, kind in (("Me", "me"), ("Notes", "notes"), ("This machine (%s)" % core.safe_text(brain.host, 60, quote=False), "machines")):
         items = _listed(brain, notes, kind)
         if items:
-            sections.append("## %s\n%s" % (title, "\n".join(_entry(n) for n in items)))
+            if compact:
+                listing = ", ".join(core.safe_text(n.stem, 100, quote=False) for n in items)
+            else:
+                listing = "\n".join(_entry(n) for n in items)
+            sections.append("## %s\n%s" % (title, listing))
     decisions = [n for n in notes if n.kind == "decisions"]
     active = [n for n in decisions if n.get("status") == "active"]
     rejected = [n for n in decisions if n.get("status") == "rejected"]
@@ -112,7 +119,7 @@ def render_from_notes(brain: core.Brain, notes: List[Note]) -> str:
             if area:
                 per_area[area] = per_area.get(area, 0) + 1
         text = "%d active, %d rejected." % (len(active), len(rejected))
-        if per_area:
+        if per_area and not compact:
             ranked = sorted(per_area.items(), key=lambda kv: (-kv[1], kv[0]))
             text += " Per area: %s." % ", ".join("%s %d" % (core.safe_text(k, 60, quote=False), v) for k, v in ranked)
         text += (" Shown when you read `notes/<area>.md`; list with `lack decisions <area>`.")

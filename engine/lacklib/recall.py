@@ -288,17 +288,31 @@ def benchmark(brain):
         (len(cases) - len(failures), len(cases), total, len(names))])
 
 
-def retired_mentions(notes):
+def retired_mentions(notes, obsolete=None):
     """Explicit phrases, not topic similarity. Never invalidate a decision automatically."""
     current = [n for n in notes if n.kind == "decisions" and n.get("status") == "active"]
+    references = current + [n for n in notes if n.kind in ("notes", "skills", "rules", "machines")]
     for source in current:
         phrases = [s.strip().casefold() for s in source.get("retires").split(",") if s.strip()]
         if not phrases:
             continue
         patterns = [re.compile(r"(?<!\w)" + re.escape(s) + r"(?!\w)") for s in phrases]
-        for other in current:
-            if other is not source and any(p.search(other.description.casefold()) for p in patterns):
+        for other in references:
+            if other is source or (other.kind == "notes" and other.stem == source.get("area")):
+                continue  # the owning note often documents the retirement itself
+            text = (other.description + "\n" + other.body).casefold()
+            if any(p.search(text) for p in patterns):
                 yield other.rel, source.rel
+    # Literal, local assertions only. Never run commands or regexes taken from notes.
+    if isinstance(obsolete, dict):
+        for area, phrases in obsolete.items():
+            if not isinstance(phrases, list):
+                continue
+            needles = [s.strip().casefold() for s in phrases if isinstance(s, str) and s.strip()]
+            for other in references:
+                text = (other.description + "\n" + other.body).casefold()
+                if any(s in text for s in needles):
+                    yield other.rel, "obsolete_claims[" + area + "]"
 
 
 def conflicts(notes):

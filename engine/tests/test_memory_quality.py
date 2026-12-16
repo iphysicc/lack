@@ -9,6 +9,28 @@ from tests.test_hooks import Base, note_text
 
 
 class Quality(Base):
+    def test_compact_keeps_global_decisions_and_recall(self):
+        from lacklib import index
+        self.write(".local/config.json", '{"compact_index":true}')
+        self.good_note("store", desc="Indigo widgets")
+        self.decision("rule", "global", "Global behavior")
+        self.decision("old", "global", "Rejected: previous choice", status="rejected")
+        text = index.render_index(self.brain)
+        self.assertIn("## Notes\nstore", text)
+        self.assertNotIn("Indigo widgets", text)
+        self.assertIn("Global behavior", text)
+        self.assertIn("REJECTED old", text)
+        self.assertEqual(self.names("indigo widgets")[0], "store")
+
+    def test_stale_references_beyond_decision_titles(self):
+        self.write(".local/config.json", json.dumps({"obsolete_claims": {"store": ["store is in test"]}}))
+        self.good_note("store")
+        self.good_note("billing", desc="The store is in TEST")
+        self.decision("switch", "store", "Retire old widgets", "retires: older widgets\n")
+        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: Check store\n---\nUse older widgets")
+        found = {f.rel for f in check.check(self.brain) if f.code == "retired-topic"}
+        self.assertEqual(found, {"notes/billing.md", "skills/demo/SKILL.md"})
+
     def decision(self, name, area, desc, extra="", status="active"):
         self.write("decisions/%s.md" % name, note_text(
             name, desc=desc, extra="status: %s\narea: %s\nsource: owner\n%s" % (status, area, extra)))
