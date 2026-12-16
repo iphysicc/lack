@@ -700,8 +700,10 @@ def _append_pending(brain: core.Brain, lines: List[str]) -> None:
 
 
 def _session_end(brain: core.Brain, ev: core.Event) -> HookOutput:
+    """Record memory debt: a session that edited several repos and never wrote the brain. A session started
+    with LACK_WORKER set is a delegated worker whose orchestrator owns the brain writes, so it owes nothing."""
     try:
-        if ev.session:
+        if ev.session and not os.environ.get("LACK_WORKER"):
             rows = core.read_trace(brain, ev.session)
             repos = [v for _, k, v in rows if k == "repo"]
             if len(repos) >= DEBT_MIN_REPOS and not any(k == "write" for _, k, _ in rows):

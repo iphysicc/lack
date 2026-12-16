@@ -812,6 +812,16 @@ class SessionEnd(Base):
         self.assertEqual(parts[2], "%s %s" % (r1, r2))
         self.assertFalse((self.root / ".local" / "sessions" / "s1.tsv").exists())
 
+    def test_no_debt_row_for_a_worker_session(self):
+        # Seen live: a worker session that is told not to write the brain was reported as memory debt.
+        r1, r2 = self.make_repo("a"), self.make_repo("b")
+        for r in (r1, r2, r1):
+            core.trace(self.brain, "s1", "repo", str(r))
+        with mock.patch.dict(os.environ, {"LACK_WORKER": "1"}):
+            self.end()
+        self.assertFalse((self.root / ".local" / "debt.tsv").exists())
+        self.assertFalse((self.root / ".local" / "sessions" / "s1.tsv").exists())
+
     def test_roots_abbreviated_under_home(self):
         d = self.home / "proj"
         d.mkdir()

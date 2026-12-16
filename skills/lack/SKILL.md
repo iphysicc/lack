@@ -91,4 +91,4 @@ What was decided, why, and what would reopen it.
 - Installed skill copies under `~/.claude/skills/` are overwritten at session start. Edit the source in `~/lack/skills/`.
 
 ## Delegating brain edits
-Give a subagent the exact files, what to verify, and what not to touch (`rules/`, `engine/`, other notes). It does not commit. Read its diff before you accept it.
+Give a subagent the exact files, what to verify, and what not to touch (`rules/`, `engine/`, other notes). It does not commit. Read its diff before you accept it. A whole session started as a worker (another `claude -p`, told not to write the brain) is launched with `LACK_WORKER=1` in its environment, so its session end is not reported as memory debt.
