@@ -38,7 +38,7 @@ MIN_FREE_GB = 4.0
 # Tokens that run the next word as the real command, and their options that take a value.
 WRAPPERS = {
     "sudo": {"-u", "-g", "-C", "-h", "-p", "-t", "-r", "-U"},
-    "env": {"-u", "-C", "-S", "--unset", "--chdir"},
+    "env": {"-u", "-C", "--unset", "--chdir"},
     "nice": {"-n", "--adjustment"},
     "nohup": set(),
     "time": {"-f", "-o", "--format", "--output"},
@@ -46,7 +46,16 @@ WRAPPERS = {
     "exec": {"-a"},
     "command": set(),
     "xvfb-run": {"-n", "-f", "-e", "-s", "-w", "-p"},
+    "setsid": set(),
+    "stdbuf": {"-i", "-o", "-e"},
+    "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata"},
+    "chrt": {"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
+    "taskset": set(),
 }
+# Wrappers whose first plain argument (CPU mask/list, priority) comes before the command; with these
+# flags they act on a pid instead and run nothing.
+WRAPPER_POSITIONALS = {"taskset": {"-p", "--pid"}, "chrt": {"-p", "--pid", "-m", "--max"}}
+FLOCK_VALUE_OPTS = {"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"}
 RUNNERS = {"npx", "bunx", "pnpx"}
 RUNNER_VALUE_OPTS = {"-p", "--package", "--cwd", "-C", "--dir", "--prefix", "--filter", "-F"}
 # Package-manager options that take a value (pnpm --filter X, -C dir; npm --workspace X).
@@ -79,8 +88,61 @@ SHELL_LEAD_KEYWORDS = {
 
 # Preserve remainder of the heredoc opening line (group 3) so `cat <<EOF && pkill node` isn't swallowed.
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2\s*$", re.S | re.M)
-LINE_COMMENT = re.compile(r"(?m)^[ \t]*#[^\n]*$")
+COMMENT_START = set(" \t\n;&|()<>")
+
+
+def _strip_comments(cmd):
+    """Drop bash comments: a # that starts a word outside quotes, up to (not including) the newline.
+    Quote-aware, so a # line inside a quoted string is kept (the old line-regex let a quoted
+    newline + # hide a following command)."""
+    out, i, n, quote, joined = [], 0, len(cmd), None, -1
+    while i < n:
+        c = cmd[i]
+        if quote == "`":  # command substitution: its text is extracted and checked later, keep it whole
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(cmd[i + 1])
+                i += 1
+            elif c == "`":
+                quote = None
+        elif quote == "'":
+            out.append(c)
+            if c == "'":
+                quote = None
+        elif quote == "$'":
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(cmd[i + 1])
+                i += 1
+            elif c == "'":
+                quote = None
+        elif quote == '"':
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(cmd[i + 1])
+                i += 1
+            elif c == '"':
+                quote = None
+        elif c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 1
+            joined = i  # a backslash-newline joins lines: the next character does not start a word
+        elif c == "'":
+            quote = "$'" if i and cmd[i - 1] == "$" else "'"
+            out.append(c)
+        elif c in '"`':
+            quote = c
+            out.append(c)
+        elif c == "#" and (i == 0 or (cmd[i - 1] in COMMENT_START and joined != i - 1)):
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
 SEPARATORS = set(";&|()\n")
+SHELL_WORD = re.compile(r"(^|[\s|;&(/])(bash|sh|zsh|dash|ksh)(\s|$)")
 MSYS_DRIVE_RE = re.compile(r"^/([A-Za-z])(/.*|$)")
 
 HOME = os.path.expanduser("~")
@@ -218,24 +280,37 @@ def _inline_script(words):
 
 def _emit(words, depth):
     yield ("cmd", words)
-    if depth < 3:
-        script = _inline_script(words)
-        if script and script.strip():
-            yield ("sub_open", None)
-            yield from _segment_events(script, depth + 1)
-            yield ("sub_close", None)
+    script = _inline_script(words)
+    if script and script.strip():
+        if depth >= 3:
+            yield ("unchecked", "nested too deep")
+            return
+        yield ("sub_open", None)
+        yield from _segment_events(script, depth + 1)
+        yield ("sub_close", None)
 
 
 def _segment_events(cmd, depth=0):
     """Yield ('cmd', words) or ('sub_open', None) / ('sub_close', None) events."""
+    for m in HEREDOC.finditer(cmd):
+        # a heredoc that feeds a shell (cat <<EOF | sh, bash <<EOF) is a script: check its body
+        line = cmd[cmd.rfind("\n", 0, m.start()) + 1:m.start()] + m.group(3)
+        if SHELL_WORD.search(line) and depth >= 3:
+            yield ("unchecked", "nested too deep")
+        elif SHELL_WORD.search(line):
+            body = m.group(0).split("\n", 1)[1].rsplit("\n", 1)[0]
+            yield ("sub_open", None)
+            yield from _segment_events(body, depth + 1)
+            yield ("sub_close", None)
     cmd = HEREDOC.sub(r"<<HEREDOC\3", cmd)
-    cmd = LINE_COMMENT.sub("", cmd)
-    if depth < 3:
-        for sub in _extract_substitutions(cmd):
-            if sub.strip():
-                yield ("sub_open", None)
-                yield from _segment_events(sub, depth + 1)
-                yield ("sub_close", None)
+    cmd = _strip_comments(cmd)
+    for sub in _extract_substitutions(cmd):
+        if sub.strip() and depth >= 3:
+            yield ("unchecked", "nested too deep")
+        elif sub.strip():
+            yield ("sub_open", None)
+            yield from _segment_events(sub, depth + 1)
+            yield ("sub_close", None)
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()<>\n")
     lex.whitespace = " \t\r"
     lex.commenters = ""
@@ -258,7 +333,12 @@ def _segment_events(cmd, depth=0):
                 continue
             else:
                 words.append(tok)
-    except ValueError:  # unbalanced quotes: fall back to a plain split
+    except ValueError:  # shlex cannot follow some valid nesting ("$(tr -d '"')", $'it\'s'): fall back to a
+        # plain split, checked both whole (as before) and cut at every separator, so a quote it misreads
+        # can neither merge two commands into one nor split one command's quoted SQL from its program
+        for part in re.split(r"[;&|()\n]+", cmd):
+            if part.split():
+                yield from _emit(part.split(), depth)
         words = cmd.split()
     if words:
         yield from _emit(words, depth)
@@ -309,6 +389,59 @@ def is_protected_path(path):
     return None
 
 
+FLOCK_LONG = {"shared": False, "exclusive": False, "unlock": False, "nonblock": False, "nb": False,
+              "close": False, "no-fork": False, "verbose": False, "help": False, "version": False,
+              "timeout": True, "wait": True, "conflict-exit-code": True, "command": True}
+
+
+def _flock_command(args):
+    """Parse flock's options like getopt (clusters, attached values, unique long prefixes) and return the
+    command it runs: the words after FILE, ["sh", "-c", script] for -c, [] for none, or
+    ["flock-unparsable"] for an option it cannot resolve, which check() blocks (fail closed)."""
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if t == "--":
+            i += 1
+            break
+        if t.startswith("--"):
+            name, eq, val = t[2:].partition("=")
+            hits = [k for k in FLOCK_LONG if k == name] or [k for k in FLOCK_LONG if k.startswith(name)]
+            if len(hits) != 1:
+                return ["flock-unparsable"]
+            if FLOCK_LONG[hits[0]] and not eq:
+                val = args[i + 1] if i + 1 < len(args) else ""
+                i += 1
+            if hits[0] == "command":
+                return ["sh", "-c", val]
+            i += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for k, ch in enumerate(t[1:], 1):
+                if ch in "wEc":
+                    val = t[k + 1:]
+                    if not val:
+                        val = args[i + 1] if i + 1 < len(args) else ""
+                        i += 1
+                    if ch == "c":
+                        return ["sh", "-c", val]
+                    break
+                if ch not in "sexunoFvhV":
+                    return ["flock-unparsable"]
+            i += 1
+            continue
+        break
+    i += 1  # FILE or FD
+    rest = args[i:]
+    if rest[:1] == ["--"]:
+        rest = rest[1:]
+    if rest and rest[0] in ("-c", "--command"):
+        return ["sh", "-c", rest[1] if len(rest) > 1 else ""]
+    if rest and rest[0].startswith("--command="):
+        return ["sh", "-c", rest[0].split("=", 1)[1]]
+    return rest
+
+
 def _strip_wrappers(words):
     """Drop leading env assignments, shell keywords, and wrapper commands (sudo, env, timeout, ...)."""
     i = 0
@@ -319,6 +452,8 @@ def _strip_wrappers(words):
             i += 1
         elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
             i += 1
+        elif wb == "flock":
+            words, i = _flock_command(words[i + 1:]), 0
         elif wb in WRAPPERS:
             val_opts = WRAPPERS[wb]
             i += 1
@@ -328,12 +463,31 @@ def _strip_wrappers(words):
                 if t == "--":
                     i += 1
                     break
+                script = None
+                if wb == "env" and (t == "--split-string" or t.startswith("--split-string=")):
+                    script, i = (t.split("=", 1)[1], i + 1) if "=" in t else \
+                        ((words[i + 1] if i + 1 < len(words) else ""), i + 2)
+                elif wb == "env" and t.startswith("-") and not t.startswith("--") and "S" in t:
+                    # a short cluster like -iS or -vS'cmd': letters before S are flags (u/C take a value)
+                    k = t.index("S")
+                    if not set(t[1:k]) & {"u", "C"}:
+                        rest = t[k + 1:]
+                        script, i = (rest, i + 1) if rest else \
+                            ((words[i + 1] if i + 1 < len(words) else ""), i + 2)
+                if script is not None:
+                    # env -S 'cmd args' splits its value into the command line: check it as a script
+                    return ["sh", "-c", " ".join([script] + [shlex.quote(w) for w in words[i:]])]
+                if wb in WRAPPER_POSITIONALS and t in WRAPPER_POSITIONALS[wb]:
+                    return []
                 if t in val_opts:
                     i += 2
                 elif t.startswith("-") or (wb == "timeout" and re.match(r"^\d+(\.\d+)?[smhd]?$", t)):
                     i += 1
                 elif wb == "env" and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
                     i += 1
+                elif wb in WRAPPER_POSITIONALS:
+                    i += 1  # the mask, CPU list or priority; the command follows
+                    break
                 else:
                     break
         else:
@@ -397,8 +551,13 @@ def vitest_limited(words, args, turbo=False):
             return True
         if a == "--maxWorkers" and idx + 1 < len(args) and args[idx + 1] == "1":
             return True
-    if any(w == "VITEST_MAX_WORKERS=1" for w in words):
-        return True
+    for idx, w in enumerate(words):  # env -u VITEST_MAX_WORKERS drops the inherited limit
+        if w in ("--unset=VITEST_MAX_WORKERS", "-uVITEST_MAX_WORKERS") or (
+                w in ("-u", "--unset") and words[idx + 1:idx + 2] == ["VITEST_MAX_WORKERS"]):
+            return False
+    assigned = [w.split("=", 1)[1] for w in words if w.startswith("VITEST_MAX_WORKERS=")]
+    if assigned:  # an assignment in the command overrides the inherited environment
+        return assigned[-1] == "1"
     return os.environ.get("VITEST_MAX_WORKERS") == "1"
 
 
@@ -710,7 +869,12 @@ def check(cmd, cwd=HOME, auto=False):
             if cwd_stack:
                 cur_cwd = cwd_stack.pop()
             continue
+        if kind == "unchecked":
+            return "block", (f"bash-guard: command could not be checked ({words}). "
+                             "Simplify it (fewer nested shells, balanced quotes) and retry.")
         prog, args = real_command(words)
+        if prog == "flock-unparsable":
+            return "block", "bash-guard: unrecognized flock option; use -o, -w N, -n, -x, -s or -c."
         if not prog:
             continue
         if prog in ("cd", "pushd"):
