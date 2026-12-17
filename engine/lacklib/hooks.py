@@ -8,6 +8,7 @@ was blocked.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import posixpath
@@ -713,9 +714,12 @@ def _brain_changed_since(brain: core.Brain, since: float) -> bool:
 
 def _session_end(brain: core.Brain, ev: core.Event) -> HookOutput:
     """Record memory debt: a session that edited several repos and never wrote the brain. A session started
-    with LACK_WORKER set is a delegated worker whose orchestrator owns the brain writes, so it owes nothing."""
+    with LACK_WORKER set, or one whose id the orchestrator marked in .local/workers/ (a worker started from the
+    Claude app or create_session, where no environment can be passed), is a delegated worker whose
+    orchestrator owns the brain writes, so it owes nothing."""
+    marker = brain.local / "workers" / ev.session if ev.session and "/" not in ev.session else None
     try:
-        if ev.session and not os.environ.get("LACK_WORKER"):
+        if ev.session and not os.environ.get("LACK_WORKER") and not (marker and marker.exists()):
             rows = core.read_trace(brain, ev.session)
             repos = [v for _, k, v in rows if k == "repo"]
             if len(repos) >= DEBT_MIN_REPOS and not any(k == "write" for _, k, _ in rows) \
@@ -730,6 +734,9 @@ def _session_end(brain: core.Brain, ev: core.Event) -> HookOutput:
                     f.write(line)
     finally:
         core.end_session(brain, ev.session)
+        if marker:
+            with contextlib.suppress(OSError):
+                marker.unlink()
     return HookOutput()
 
 

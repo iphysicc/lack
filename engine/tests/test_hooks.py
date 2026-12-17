@@ -822,6 +822,18 @@ class SessionEnd(Base):
         self.assertFalse((self.root / ".local" / "debt.tsv").exists())
         self.assertFalse((self.root / ".local" / "sessions" / "s1.tsv").exists())
 
+    def test_no_debt_row_for_a_marked_worker_session(self):
+        # A worker started with create_session gets no environment; the orchestrator marks its id instead.
+        r1, r2 = self.make_repo("a"), self.make_repo("b")
+        for r in (r1, r2, r1):
+            core.trace(self.brain, "s1", "repo", str(r))
+        marker = self.root / ".local" / "workers" / "s1"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        self.end()
+        self.assertFalse((self.root / ".local" / "debt.tsv").exists())
+        self.assertFalse(marker.exists())
+
     def test_roots_abbreviated_under_home(self):
         d = self.home / "proj"
         d.mkdir()
