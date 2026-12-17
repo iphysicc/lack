@@ -207,7 +207,8 @@ def _w_debt(brain: core.Brain) -> List[str]:
         return []
     written = _last_brain_write(brain)
     now = time.time()
-    out = ["Memory debt (sessions that edited repos without touching the brain; persist any decisions or gotchas):"]
+    out = ["Memory debt (sessions that made repo edits and wrote nothing to the brain). Compare those repos' recent "
+           "commits with their notes and save only what is missing; already recorded means nothing to do:"]
     for ln in rows:
         p = ln.split("\t")
         date = _cut(p[0], 20) if p else ""
@@ -216,7 +217,7 @@ def _w_debt(brain: core.Brain) -> List[str]:
             continue
         n = _cut(p[1], 10) if len(p) > 1 else "?"
         repos = _cut(p[2], 80) if len(p) > 2 else ""
-        out.append("  %s: %s file(s) in %s" % (date, n, repos) if repos else "  %s: %s file(s)" % (date, n))
+        out.append("  %s: %s edit(s) in %s" % (date, n, repos) if repos else "  %s: %s edit(s)" % (date, n))
     return out if len(out) > 1 else []
 
 

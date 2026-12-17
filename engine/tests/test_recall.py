@@ -36,6 +36,16 @@ class Recall(Base):
         self.assertLess(out.index("alpha.md"), out.index("beta.md"))
         self.assertIn("beta.md", recall.suggest(self.brain, "", "alpha"))
 
+    def test_suggest_names_the_checkout_from_the_repo_map_line(self):
+        # Seen live 2026-12-17: recall named the right note but not where the code lives; the session guessed a
+        # path, grepped the whole home directory and only then read the note for it.
+        (self.home / "proj").mkdir()
+        self.write("notes/alpha.md", note_text("alpha") + "Repo map and gotchas: `~/proj/CLAUDE.md`.\n")
+        self.write("notes/beta.md", note_text("beta") + "Repo map: `~/gone/CLAUDE.md`.\n")
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            self.assertIn("alpha.md`  (repo `~/proj`)", recall.suggest(self.brain, "alpha"))
+            self.assertNotIn("(repo", recall.suggest(self.brain, "beta"))   # a checkout not on this machine
+
     def test_repo_once_then_full_read(self):
         path = self.make_repo("alpha") / "file"
         note = self.good_note("alpha")

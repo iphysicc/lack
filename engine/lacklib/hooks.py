@@ -699,6 +699,18 @@ def _append_pending(brain: core.Brain, lines: List[str]) -> None:
             f.write("\n".join(fresh) + "\n")
 
 
+def _brain_changed_since(brain: core.Brain, since: float) -> bool:
+    """True when a memory file changed after `since`. The write trace only sees the Write/Edit tools; a session
+    that writes the brain through Bash (cp, a script, lack sync) leaves no trace row, and was reported as
+    memory debt (seen live 2026-12-17). Another session's write in the same window also counts: the summary
+    already drops a debt row once anyone has written the brain after it."""
+    try:
+        paths = list(core.iter_note_paths(brain)) + ["open.md"]
+        return any(brain.abs(rel).stat().st_mtime > since for rel in paths if brain.abs(rel).exists())
+    except OSError:
+        return False
+
+
 def _session_end(brain: core.Brain, ev: core.Event) -> HookOutput:
     """Record memory debt: a session that edited several repos and never wrote the brain. A session started
     with LACK_WORKER set is a delegated worker whose orchestrator owns the brain writes, so it owes nothing."""
@@ -706,7 +718,8 @@ def _session_end(brain: core.Brain, ev: core.Event) -> HookOutput:
         if ev.session and not os.environ.get("LACK_WORKER"):
             rows = core.read_trace(brain, ev.session)
             repos = [v for _, k, v in rows if k == "repo"]
-            if len(repos) >= DEBT_MIN_REPOS and not any(k == "write" for _, k, _ in rows):
+            if len(repos) >= DEBT_MIN_REPOS and not any(k == "write" for _, k, _ in rows) \
+                    and not _brain_changed_since(brain, min(ts for ts, _, _ in rows)):
                 roots: List[str] = []
                 for r in repos:
                     a = _abbrev(r)

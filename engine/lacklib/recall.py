@@ -216,6 +216,18 @@ def rank(notes, config, query, cwd=""):
     return _search(notes, config, query, cwd)[0]
 
 
+REPO_MAP = re.compile(r"[Rr]epo map[^`\n]{0,40}`(~/[^`\s]+?)/(?:CLAUDE|AGENTS)\.md`")
+
+
+def repo_of(note) -> str:
+    """The checkout a note's "Repo map: `~/x/CLAUDE.md`" line points at, when it exists on this machine.
+    Saves the reader a search for where the code lives."""
+    m = REPO_MAP.search(note.body) if note is not None else None
+    if not m or not os.path.isdir(os.path.expanduser(m.group(1))):
+        return ""
+    return m.group(1)
+
+
 def suggest(brain, query, cwd="", limit=None):
     notes = list(core.iter_notes(brain))
     names, window, dated = _search(notes, brain.config(), query, cwd)
@@ -231,8 +243,11 @@ def suggest(brain, query, cwd="", limit=None):
             lines.append("Current decisions dated %s:" % label)
         else:
             lines.append("No matching current decision dated %s. Possible topics only:" % label)
+    by_name = {n.name: n for n in notes}
     for name in names:
-        lines.append("- %s" % core.safe_text("notes/%s.md" % name, 120))
+        repo = repo_of(by_name.get(name))
+        lines.append("- %s%s" % (core.safe_text("notes/%s.md" % name, 120),
+                                 "  (repo %s)" % core.safe_text(repo, 120) if repo else ""))
         decisions = dated.get(name, []) if window is not None else index.decisions_from(notes, name)
         extra = terms - tokens(name)
 

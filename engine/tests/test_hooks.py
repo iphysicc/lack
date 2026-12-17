@@ -838,6 +838,30 @@ class SessionEnd(Base):
         self.assertFalse((self.root / ".local" / "debt.tsv").exists())
         self.assertFalse((self.root / ".local" / "sessions" / "s1.tsv").exists())
 
+    def test_no_debt_when_brain_written_through_bash(self):
+        # Seen live 2026-12-17: a session copied skill files into the brain with cp and ran lack sync; no
+        # Write/Edit trace row existed, so the next session was told to repay a debt that was already paid.
+        for _ in range(3):
+            core.trace(self.brain, "s1", "repo", "/x")
+        (self.root / "notes").mkdir(exist_ok=True)
+        note = self.root / "notes" / "bash-written.md"
+        note.write_text("---\nname: bash-written\ndescription: d\n---\nx\n", encoding="utf-8")
+        later = time.time() + 60
+        os.utime(note, (later, later))
+        self.end()
+        self.assertFalse((self.root / ".local" / "debt.tsv").exists())
+
+    def test_debt_kept_when_brain_files_are_older_than_the_session(self):
+        (self.root / "notes").mkdir(exist_ok=True)
+        note = self.root / "notes" / "old.md"
+        note.write_text("---\nname: old\ndescription: d\n---\nx\n", encoding="utf-8")
+        earlier = time.time() - 3600
+        os.utime(note, (earlier, earlier))
+        for _ in range(3):
+            core.trace(self.brain, "s1", "repo", "/x")
+        self.end()
+        self.assertTrue((self.root / ".local" / "debt.tsv").exists())
+
     def test_no_debt_under_three_repo_rows(self):
         core.trace(self.brain, "s1", "repo", "/x")
         core.trace(self.brain, "s1", "repo", "/y")

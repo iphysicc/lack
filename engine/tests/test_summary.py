@@ -180,9 +180,10 @@ class SummaryTests(unittest.TestCase):
         rows = "".join("2026-11-%02d\t%d\t~/r%d\n" % (i, i, i) for i in range(1, 8))
         (self.b.local / "debt.tsv").write_text(rows, encoding="utf-8")
         out = self.render()
-        self.assertIn("Memory debt (sessions that edited repos without touching the brain;", out)
-        self.assertEqual(out.count("file(s)"), 5)
-        self.assertIn("2026-11-07: 7 file(s) in ~/r7", out)
+        self.assertIn("Memory debt (sessions that made repo edits and wrote nothing to the brain).", out)
+        self.assertIn("already recorded means nothing to do", out)
+        self.assertEqual(out.count("edit(s)"), 5)
+        self.assertIn("2026-11-07: 7 edit(s) in ~/r7", out)
         self.assertNotIn("2026-11-02", out)
         self.assertFalse((self.b.local / "debt.tsv").exists())
 
