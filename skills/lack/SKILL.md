@@ -46,7 +46,7 @@ metadata:
 - Only `name` and `description` sit at the root. Every other field goes under `metadata:`. Claude Code rewrites the frontmatter on each write to enforce this and adds `node_type`, `originSessionId` and `modified` itself: leave those alone and do not move fields back to the root. This also applies to `SKILL.md` files in the brain, so a skill here can only use `name` and `description`.
 - `type`: `feedback` in `rules/`, `user` in `me/`, `project` or `reference` in `notes/` and `machines/`, `project` in `decisions/`.
 - `verified` (notes, machine notes): the last date you checked the note's claims against reality. Change it only when you actually checked.
-- A note about code names its checkout in the body as ``Repo map: `~/path/CLAUDE.md` ``; `lack recall` then shows that path next to the note.
+- A note about code names its checkout in the body as ``Repo map: `~/<repo>/CLAUDE.md` ``; `lack recall` then shows that path next to the note.
 - `review_at: YYYY-MM-DD` (optional): the session summary resurfaces the note on that date.
 - Notes hold the present only. No history sections and no dated logs: the past is in git and in `decisions/`.
 
