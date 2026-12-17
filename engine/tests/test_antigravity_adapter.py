@@ -151,10 +151,14 @@ class PreToolUse(Base):
         self.assertEqual(out["decision"], "deny")
         self.assertTrue(out["reason"])
 
-    def test_ask_becomes_force_ask(self):
-        out = self.decide("git push --force origin main")
-        self.assertEqual(out["decision"], "force_ask")
-        self.assertTrue(out["reason"])
+    def test_ask_becomes_deny(self):
+        # force_ask does not stop a command under `agy -p` with the Turbo preset, so an owner gate would run
+        # unapproved; every ask is denied and the owner runs the command himself.
+        for cmd in ("git push --force origin main", "lack approve remote abc1234", "lack update --apply abc1234"):
+            out = self.decide(cmd)
+            self.assertEqual(out["decision"], "deny", cmd)
+            self.assertIn("ask the owner to run it himself", out["reason"])
+            self.assertNotIn("force_ask", json.dumps(out))
 
     def test_npm_publish_is_deny(self):
         out = self.decide("npm publish")

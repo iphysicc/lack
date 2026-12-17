@@ -148,10 +148,12 @@ def main():
             return reply("deny", reason)
         if decision == "ask":
             reason = hook_out.get("permissionDecisionReason") or "bash-guard: requires the owner's approval."
-            # Mirror Claude Code's settings.json permissions.deny for npm registry publish/unpublish/deprecate.
-            if "npm registry:" in reason:
-                return reply("deny", reason)
-            return reply("force_ask", reason)
+            # Every guard ask is an irreversible step the owner approves case by case (approval gates, brain
+            # merges, force push, SQL DROP, recursive rm under protected roots). Antigravity's force_ask does not
+            # stop the command under `agy -p` with the Turbo preset (seen with agy 1.5.30, 2026-12-12), so an ask
+            # would run unapproved. Deny instead: the owner runs the command himself.
+            return reply("deny", reason + " Antigravity cannot hold this for approval, so it is blocked here: "
+                         "stop and ask the owner to run it himself.")
     except Exception as e:  # noqa: BLE001
         return reply(
             "deny",

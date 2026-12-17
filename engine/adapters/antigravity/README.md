@@ -34,6 +34,9 @@ Without `recovery-url` the guard denies every command while the brain is missing
   session-end memory-debt note and the pre-compact reminder never run here.
 - Repo `CLAUDE.md` files are not auto-loaded: read them when entering a repo.
 - Hook output is queued and shown on the next model call, not at the tool call itself.
+- A guard "ask" (approval gates, brain merges, force push, destructive SQL or rm) is a deny here, not
+  `force_ask`: under `agy -p` with the Turbo preset `force_ask` lets the command run (agy 1.5.30). The owner runs
+  such a command himself.
 
 ## Not verified live
 
