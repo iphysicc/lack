@@ -335,6 +335,20 @@ class SummaryTests(unittest.TestCase):
         subject = [ln for ln in out.splitlines() if "alpha:" in ln][0].split("alpha: ", 1)[1]
         self.assertEqual(subject.replace(" [uncommitted]", ""), ("init commit in one " + "x" * 100)[:77] + "...")
 
+    def test_recall_warning_only_on_failure(self):
+        write(self.b, "notes/alpha.md", note("alpha"))
+        self.assertNotIn("lack recall --test", self.render())
+        (self.b.local / "recall-cases.json").write_text(
+            json.dumps([{"query": "alpha", "expect": "alpha"}]), encoding="utf-8")
+        self.assertNotIn("lack recall --test", self.render())
+        (self.b.local / "recall-cases.json").write_text(
+            json.dumps([{"query": "alpha", "expect": None}]), encoding="utf-8")
+        out = self.render()
+        self.assertIn("lack recall --test:", out)
+        self.assertIn("Case 1:", out)
+        (self.b.local / "recall-cases.json").write_text("{bad", encoding="utf-8")
+        self.assertIn("Missing or unreadable .local/recall-cases.json.", self.render())
+
     def test_recent_commits_unpushed(self):
         origin = Path(self.td.name) / "o.git"
         origin.mkdir()

@@ -138,6 +138,16 @@ def _w_check(brain: core.Brain) -> List[str]:
     return ["lack check: %d finding(s)" % len(findings), check.format_findings(ordered[:5])]
 
 
+def _w_recall(brain: core.Brain) -> List[str]:
+    if not (brain.local / "recall-cases.json").is_file():
+        return []
+    rc, msg = _mod("recall").benchmark(brain)
+    if rc == 0:
+        return []
+    lines = msg.splitlines()
+    return ["lack recall --test: %s" % _cut(lines[-1], 120)] + ["  " + _cut(ln, 120) for ln in lines[:-1][:3]]
+
+
 def _w_review_due(brain: core.Brain) -> List[str]:
     today = core.today()
     due = []
@@ -419,7 +429,7 @@ def render(brain: core.Brain, session: str = "", gate_notice: Optional[str] = No
     `gate_notice` is the gate/refused notice already computed by a sync run in the same hook (None: compute it).
     """
     warnings: List[str] = []
-    for fn in (_w_pending_messages, lambda b: _w_sync(b, gate_notice), _w_check, _w_review_due,
+    for fn in (_w_pending_messages, lambda b: _w_sync(b, gate_notice), _w_check, _w_recall, _w_review_due,
                lambda b: _w_sessions(b, session), _w_debt, _w_sync_health, _w_upstream):
         warnings.extend(_section(fn, brain))
     clean_monitor = False
