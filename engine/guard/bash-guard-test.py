@@ -458,7 +458,64 @@ def _run(home):
     cwd_total, cwd_failures = run_brain_cwd_cases()
     failures.extend(cwd_failures)
 
-    total = len(ALWAYS) + len(SHARED_ONLY) + len(run_cases) + 1 + len(auto_cases) + 3 + cwd_total
+    # git add -A/--all/. blocked in shared-server mode (or inside brain); explicit paths allowed.
+    add_cases = [
+        ("git add -A", "/tmp", "block"),
+        ("git add --all", "/tmp", "block"),
+        ("git add .", "/tmp", "block"),
+        ("git add ./", "/tmp", "block"),
+        ("git add -Av", "/tmp", "block"),
+        ("git add -- .", "/tmp", "block"),
+        ("git add src/foo.py", "/tmp", "clean"),
+        ("git add -u", "/tmp", "clean"),
+        ("git add -A", os.path.join(home, "lack"), "block"),
+    ]
+    for cmd, cwd, expected in add_cases:
+        actual, detail = run_guard(cmd, env, cwd=cwd)
+        if actual != expected:
+            failures.append((cmd + " [add]", expected, actual, detail))
+    # Outside shared-server mode, git add -A is allowed outside the brain, still blocked inside it.
+    non_shared_env = dict(env, LACK_GUARD_SHARED_SERVER="0")
+    for cmd, cwd, expected in (("git add -A", "/tmp", "clean"), ("git add -A", os.path.join(home, "lack"), "block")):
+        actual, detail = run_guard(cmd, non_shared_env, cwd=cwd)
+        if actual != expected:
+            failures.append((cmd + " [non-shared]", expected, actual, detail))
+
+    # Worker sessions (LACK_WORKER=1) cannot commit/push in the brain or run sync/approve/update.
+    worker_env = dict(env, LACK_WORKER="1")
+    worker_cases = [
+        ("git commit -m test", os.path.join(home, "lack"), "block"),
+        ("git push origin main", os.path.join(home, "lack"), "block"),
+        ("git -C ~/lack commit -m test", "/tmp", "block"),
+        ("lack sync", "/tmp", "block"),
+        ("sh ~/lack/engine/lack sync", "/tmp", "block"),
+        ("lack approve remote abc", "/tmp", "block"),
+        ("lack update", "/tmp", "block"),
+        ("lack check", "/tmp", "clean"),
+        ("lack recall polar", "/tmp", "clean"),
+        ("git commit -m test", "/tmp", "clean"),
+    ]
+    for cmd, cwd, expected in worker_cases:
+        actual, detail = run_guard(cmd, worker_env, cwd=cwd)
+        if actual != expected:
+            failures.append((cmd + " [worker]", expected, actual, detail))
+
+    # Marker-file worker (no LACK_WORKER env) is also blocked.
+    marker = os.path.join(home, "lack", ".local", "workers", "wk-123")
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    open(marker, "w").close()
+    try:
+        p = subprocess.run(
+            [sys.executable, GUARD],
+            input=json.dumps({"tool_input": {"command": "lack sync"}, "cwd": "/tmp", "session_id": "wk-123"}),
+            text=True, capture_output=True, env=env, timeout=10,
+        )
+        if p.returncode != 2:
+            failures.append(("lack sync [worker-marker]", "block", f"rc={p.returncode}", p.stderr))
+    finally:
+        os.remove(marker)
+
+    total = len(ALWAYS) + len(SHARED_ONLY) + len(run_cases) + 1 + len(auto_cases) + 3 + cwd_total + len(add_cases) + 2 + len(worker_cases) + 1
     passed = total - len(failures)
     print(f"Result: {passed}/{total} passed")
     for cmd, expected, actual, detail in failures:

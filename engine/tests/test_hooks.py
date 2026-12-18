@@ -306,6 +306,22 @@ class PostToolWrite(Base):
         self.assertEqual(sum(1 for _, k, v in core.read_trace(self.brain, "s1")
                              if k == "note" and v.startswith("gated:")), 2)
 
+    def test_engine_edit_warning_once(self):
+        self.write("engine/a.py", "a = 1\n")
+        self.write("engine/b.py", "b = 1\n")
+        a = self.write_ev("engine/a.py")
+        b = self.write_ev("engine/b.py")
+        self.assertIn("Direct edit under engine/", a.context)
+        self.assertNotIn("Direct edit under engine/", b.context)
+
+    def test_worker_write_warning_once(self):
+        self.good_note("alpha")
+        with mock.patch.dict(os.environ, {"LACK_WORKER": "1"}):
+            a = self.write_ev("notes/alpha.md")
+            b = self.write_ev("notes/alpha.md")
+        self.assertIn("Worker session:", a.context)
+        self.assertNotIn("Worker session:", b.context)
+
     def test_claimed_by_other_warning(self):
         self.good_note("alpha")
         core.trace(self.brain, "other", "write", "notes/alpha.md")

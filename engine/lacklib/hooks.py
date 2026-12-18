@@ -480,6 +480,17 @@ def _stale_description(brain: core.Brain, ev: core.Event, rel: str, rows: List[T
         return ""
 
 
+def _worker_marker(brain: core.Brain, session: str):
+    return brain.local / "workers" / session if session and "/" not in session and "\\" not in session else None
+
+
+def _is_worker(brain: core.Brain, session: str) -> bool:
+    if os.environ.get("LACK_WORKER") == "1":
+        return True
+    marker = _worker_marker(brain, session)
+    return bool(marker and marker.exists())
+
+
 def _post_write(brain: core.Brain, ev: core.Event) -> str:
     path = _event_path(ev)
     if not path:
@@ -506,6 +517,20 @@ def _post_write(brain: core.Brain, ev: core.Event) -> str:
         parts.append(check.format_findings(findings))
         parts.append(FIX_NOW)
     top = rel.split("/", 1)[0]
+    if _is_worker(brain, ev.session):
+        key = "worker-write"
+        if not _noted(rows, key):
+            _note(brain, ev.session, key)
+            parts.append("Worker session: workers should not edit the brain; return findings in your report "
+                         "so the lead session saves them.")
+    if top == "engine":
+        key = "engine-edit"
+        if not _noted(rows, key):
+            from . import update
+            if not update._is_template(brain) and brain.config().get("upstream_check") is not False:
+                _note(brain, ev.session, key)
+                parts.append("Direct edit under engine/: when this brain uses an upstream template, make engine "
+                             "changes there first and bring them in with `lack update` so the two do not drift.")
     if top == "rules":
         if ev.agent in ("codex", "antigravity") and ev.session:
             from . import usage
@@ -717,7 +742,7 @@ def _session_end(brain: core.Brain, ev: core.Event) -> HookOutput:
     with LACK_WORKER set, or one whose id the orchestrator marked in .local/workers/ (a worker started from the
     Claude app or create_session, where no environment can be passed), is a delegated worker whose
     orchestrator owns the brain writes, so it owes nothing."""
-    marker = brain.local / "workers" / ev.session if ev.session and "/" not in ev.session else None
+    marker = _worker_marker(brain, ev.session)
     try:
         if ev.session and not os.environ.get("LACK_WORKER") and not (marker and marker.exists()):
             rows = core.read_trace(brain, ev.session)

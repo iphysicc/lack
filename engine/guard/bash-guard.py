@@ -765,6 +765,62 @@ def in_brain(path):
     return p == b or p.startswith(b + os.sep)
 
 
+def _lack_subcommand(prog, args):
+    """Return the first plain subcommand of a `lack` / `lack.py` invocation, or None."""
+    if prog in LACK_SCRIPTS:
+        rest = args
+    elif prog in LACK_INTERPRETERS or re.match(r"^python3?\.\d+$", prog):
+        idx = [i for i, a in enumerate(args) if basename(a) in LACK_SCRIPTS]
+        if not idx:
+            return None
+        rest = args[idx[0] + 1:]
+    else:
+        return None
+    plain = [a for a in rest if not a.startswith("-")]
+    return plain[0] if plain else None
+
+
+def _parse_git(args, cwd):
+    """Return (git_dir, subcommand, rest) skipping global git flags."""
+    j = 0
+    git_dir = cwd
+    while j < len(args) and args[j].startswith("-"):
+        if args[j] in {"-C", "-c", "--git-dir", "--work-tree"}:
+            if args[j] == "-C" and j + 1 < len(args):
+                git_dir = resolve_path(args[j + 1], git_dir)
+            j += 1
+        j += 1
+    return git_dir, (args[j] if j < len(args) else None), args[j + 1:]
+
+
+def _git_add_all(g_rest):
+    """True for `git add -A`, `--all`, `.`, or `./` (including combined short flags like `-Av`)."""
+    after_dd = False
+    for a in g_rest:
+        if not after_dd and a == "--":
+            after_dd = True
+            continue
+        if not after_dd and a.startswith("--"):
+            if a == "--all":
+                return True
+            continue
+        if not after_dd and a.startswith("-") and len(a) > 1:
+            if "A" in a[1:]:
+                return True
+            continue
+        if a in (".", "./"):
+            return True
+    return False
+
+
+def _is_worker_session(session_id=""):
+    if os.environ.get("LACK_WORKER") == "1":
+        return True
+    if session_id and re.fullmatch(r"[A-Za-z0-9._-]+", session_id):
+        return os.path.exists(os.path.join(BRAIN, ".local", "workers", session_id))
+    return False
+
+
 def ask_reason(words, prog, args, cwd):
     """Return why this simple command needs the owner's approval, or None."""
     seg_text = " ".join(words)
@@ -822,17 +878,7 @@ def ask_reason(words, prog, args, cwd):
     if prog == "pm2" and sub == "delete" and "all" in plain:
         return "pm2 delete all"
     if prog == "git":
-        # Skip global git flags like -C dir before inspecting subcommand
-        j = 0
-        git_dir = cwd
-        while j < len(args) and args[j].startswith("-"):
-            if args[j] in {"-C", "-c", "--git-dir", "--work-tree"}:
-                if args[j] == "-C" and j + 1 < len(args):
-                    git_dir = resolve_path(args[j + 1], git_dir)
-                j += 1
-            j += 1
-        g_sub = args[j] if j < len(args) else None
-        g_rest = args[j + 1:] if j < len(args) else []
+        git_dir, g_sub, g_rest = _parse_git(args, cwd)
         g_flags = "".join(a[1:] for a in g_rest if a.startswith("-") and not a.startswith("--"))
         g_plain = [a for a in g_rest if not a.startswith("-")]
         if g_sub in BRAIN_MERGE_SUBCMDS and not BRAIN_MERGE_EXEMPT.intersection(g_rest) and in_brain(git_dir):
@@ -854,7 +900,7 @@ def ask_reason(words, prog, args, cwd):
     return None
 
 
-def check(cmd, cwd=HOME, auto=False):
+def check(cmd, cwd=HOME, auto=False, worker=False):
     """Return (kind, message); kind is "block", "ask" or None. With auto (Claude Code auto mode) only
     GATE_ASKS still ask; blocks are unchanged."""
     heavy = None
@@ -891,6 +937,17 @@ def check(cmd, cwd=HOME, auto=False):
                 ask = reason
         if prog == "lack-guard-probe":
             return "block", ("`lack-guard-probe` blocked: the guard is live (this command exists only to prove it).")
+        if prog == "git":
+            git_dir, g_sub, g_rest = _parse_git(args, cur_cwd)
+            if g_sub == "add" and (SHARED_SERVER or in_brain(git_dir)) and _git_add_all(g_rest):
+                return "block", ("`git add -A/--all/.` blocked: stage only the files you changed by name "
+                                 "(parallel sessions and session-scoped brain commits depend on it).")
+            if worker and g_sub in ("commit", "push") and in_brain(git_dir):
+                return "block", ("Blocked in worker session: workers do not commit or push in the brain. "
+                                 "Report findings to the lead session instead.")
+        if worker and _lack_subcommand(prog, args) in ("sync", "approve", "update"):
+            return "block", ("Blocked in worker session: workers do not sync, approve or update the brain. "
+                             "Report findings to the lead session instead.")
         if SHARED_SERVER:
             if prog == "pkill":
                 return "block", ("`pkill` blocked: it can match other sessions' or live PM2 processes "
@@ -943,7 +1000,8 @@ def main():
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
         cmd = data.get("tool_input", {}).get("command", "")
         auto = data.get("permission_mode") == "auto"
-        kind, msg = check(cmd, data.get("cwd") or HOME, auto=auto) if cmd else (None, None)
+        sid = data.get("session_id") if isinstance(data.get("session_id"), str) else ""
+        kind, msg = check(cmd, data.get("cwd") or HOME, auto=auto, worker=_is_worker_session(sid)) if cmd else (None, None)
     except Exception as e:  # fail closed: a broken guard must not wave commands through
         print(f"bash-guard errored ({type(e).__name__}: {e}); command blocked. "
               "Do not bypass; ask the owner.", file=sys.stderr)
