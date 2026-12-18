@@ -326,10 +326,12 @@ class SummaryTests(unittest.TestCase):
         set_config(self.b, {"repos": [str(r1) + "|alpha", str(r2), str(r3), str(Path(self.td.name) / "missing")]})
         out = self.render()
         self.assertIn("Recent commits:", out)
-        self.assertRegex(out, r"  \d\d-\d\d \d\d:\d\d  alpha: init commit in one x+\.\.\. \[uncommitted\]")
-        self.assertIn("  two: init commit in two", out)
-        self.assertNotIn("three", out)
-        self.assertNotIn("missing", out)
+        commits = out.split("Recent commits:", 1)[1]
+        self.assertRegex(commits, r"  \d\d-\d\d \d\d:\d\d  alpha: init commit in one x+\.\.\. \[uncommitted\]")
+        self.assertIn("  two: init commit in two", commits)
+        self.assertNotIn("three", commits)
+        self.assertNotIn("missing", commits)
+        self.assertIn("[missing-repo]", out)
         subject = [ln for ln in out.splitlines() if "alpha:" in ln][0].split("alpha: ", 1)[1]
         self.assertEqual(subject.replace(" [uncommitted]", ""), ("init commit in one " + "x" * 100)[:77] + "...")
 

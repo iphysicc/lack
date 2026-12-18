@@ -464,6 +464,22 @@ class RepoMapTests(CheckBase):
         self.assertFlags("repo-map-size")
         self.assertNotFlags("repo-map-size", fast=True)
 
+    def test_missing_config_repos_and_recall_repos(self):
+        import json
+        missing = str(self.root / "gone-repo")
+        missing_recall = str(self.root / "gone-recall")
+        self.write(".local/config.json", json.dumps({
+            "repos": [missing, str(self.repo) + "|label"],
+            "recall_repos": {missing_recall: "area", "bare-name": "area", str(self.repo): "area"},
+        }))
+        fs = [f for f in self.run_check() if f.code == "missing-repo"]
+        self.assertEqual(len(fs), 2)
+        msgs = " ".join(f.message for f in fs)
+        self.assertIn(missing, msgs)
+        self.assertIn(missing_recall, msgs)
+        self.assertNotIn("bare-name", msgs)
+        self.assertNotFlags("missing-repo", fast=True)
+
 
 class ScanBlockingTests(unittest.TestCase):
     def test_secret_families_flagged_without_echo(self):

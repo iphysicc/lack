@@ -527,6 +527,33 @@ def repo_map_size(repo: str) -> Optional[int]:
         return None
 
 
+def _check_config_repos(cfg: dict) -> List[Finding]:
+    f: List[Finding] = []
+    repos = cfg.get("repos")
+    if isinstance(repos, list):
+        for entry in repos:
+            if not isinstance(entry, str) or not entry.strip():
+                continue
+            written = entry.partition("|")[0].strip()
+            if written and not os.path.exists(os.path.expanduser(written)):
+                f.append(Finding(".local/config.json", "missing-repo", (
+                    "Configured repo path `%s` does not exist on this machine. Remove it from `repos` "
+                    "or fix the path." % _s(written, 120))))
+    recall_repos = cfg.get("recall_repos")
+    if isinstance(recall_repos, dict):
+        for key in sorted(recall_repos):
+            if not isinstance(key, str) or not key.strip():
+                continue
+            is_path = (key.startswith(("~/", "~\\", "/", "\\", "./", "../"))
+                       or "/" in key or "\\" in key
+                       or (len(key) >= 3 and key[1] == ":" and key[2] in "/\\"))
+            if is_path and not os.path.exists(os.path.expanduser(key)):
+                f.append(Finding(".local/config.json", "missing-repo", (
+                    "Configured `recall_repos` path `%s` does not exist on this machine. Remove it "
+                    "or fix the path." % _s(key, 120))))
+    return f
+
+
 def _check_repo_maps(cfg: dict) -> List[Finding]:
     repos = cfg.get("repos")
     if not isinstance(repos, list):
@@ -625,6 +652,7 @@ def _check(brain: core.Brain, fast: bool, only: Optional[Iterable[str]]) -> List
     if want(core.OPEN_FILE):
         out.extend(_check_open(brain, fast, today))
     if not fast and only_set is None:
+        out.extend(_check_config_repos(cfg))
         out.extend(_check_repo_maps(cfg))
         from . import recall
         for rel, other in recall.retired_mentions(notes, cfg.get("obsolete_claims")):
