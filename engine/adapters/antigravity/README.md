@@ -13,20 +13,24 @@ brain this directory belongs to (`engine/lack hook <event> --normalized`, or `en
 
 ## Install
 
+Works for the `agy` CLI and Antigravity alike (both read `~/.gemini/config/plugins`).
+
 ```sh
-mkdir -p ~/.gemini/config/plugins/lack/skills ~/.gemini/config/plugins/lack/rules
-for x in plugin.json hooks.json hooks; do ln -sfn ~/lack/engine/adapters/antigravity/$x ~/.gemini/config/plugins/lack/$x; done
-# the brain never carries a file named AGENTS.md (sync refuses it), so the rules file has another name here
-ln -sfn ~/lack/engine/adapters/antigravity/bridge-rules.md ~/.gemini/config/plugins/lack/rules/AGENTS.md
-# the clone the guard still allows when the brain is gone (your brain's own private repo)
-git -C ~/lack remote get-url origin > ~/.gemini/config/plugins/lack/recovery-url
-# then enable "lack" under "plugins" in ~/.gemini/config/config.json,
-# set skills_link_dir (and skills_link_exclude) in ~/lack/.local/config.json, and run: lack skills
+python3 ~/lack/engine/adapters/antigravity/install.py           # links, enables, links skills; idempotent
+python3 ~/lack/engine/adapters/antigravity/install.py --check   # changes nothing; exit 1 on any gap
 ```
 
-The brain root is found from this directory's real location (four levels up), or from `LACK_HOME`. If you copy the
-directory instead of symlinking it, set `LACK_HOME`; without it the plugin falls back to `~/lack`.
-Without `recovery-url` the guard denies every command while the brain is missing, including the clone that would restore it.
+It links `plugin.json`, `hooks.json`, `hooks/` and `rules/AGENTS.md` (the brain never carries a file named
+AGENTS.md, so the rules file has another name here) into `~/.gemini/config/plugins/lack`, adds
+`~/.gemini/config/skills` to `skills_links` in `.local/config.json`, runs `lack skills`, and only then sets
+`plugins.lack.enabled` in `~/.gemini/config/config.json`. `recovery-url` (the clone the guard still allows when the
+brain is gone; without it the guard denies every command while the brain is missing) is written only when the brain's
+origin is a credential-free `https://github.com/owner/repo`; any other remote is reported and nothing is written.
+
+Safe by construction: an unreadable or invalid config file, a wrong field type, or a file or link that is not ours
+is reported with its path and nothing is changed or enabled. `--check` exits 0 only when the links resolve into this
+brain, the skill link resolves to this brain's `skills/lack`, `recovery-url` matches and the plugin is enabled.
+Check with `agy plugin list`.
 
 ## Differences from Claude Code
 
@@ -37,6 +41,13 @@ Without `recovery-url` the guard denies every command while the brain is missing
 - A guard "ask" (approval gates, brain merges, force push, destructive SQL or rm) is a deny here, not
   `force_ask`: under `agy -p` with the Turbo preset `force_ask` lets the command run (agy 1.5.30). The owner runs
   such a command himself.
+
+- In `agy -p` with the Turbo permission preset, a guard "ask" (`force_ask`) is not stopped: the command runs. Hard
+  denies (for example `npm unpublish`) are blocked.
+
+## Verified (agy 1.5.30, 2026-12-12, `agy -p`)
+
+Session-start injection (the model sees the index), a guard deny reaching the model, the plugin passing `agy plugin validate`.
 
 ## Not verified live
 
