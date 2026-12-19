@@ -249,9 +249,10 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
                 parts.append(hint)
         except Exception as e:  # noqa: BLE001
             parts.append(_failed("recall", e))
-    delta = _index_delta(old_index, _read_text(brain.abs(core.INDEX_FILE)))
-    if delta:
-        parts.append(delta)
+    if ev.agent != "codex":  # The Codex adapter injects the rebuilt index itself.
+        delta = _index_delta(old_index, _read_text(brain.abs(core.INDEX_FILE)))
+        if delta:
+            parts.append(delta)
     try:
         from . import summary
         text = summary.render(brain).strip("\n")

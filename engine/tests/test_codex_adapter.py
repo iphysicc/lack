@@ -98,10 +98,11 @@ class SessionStart(Base):
                    "metadata:\n  type: project\n  area: global\n  status: active\n  source: owner\n---\nwhy\n")
         code, out, _ = self.hook("SessionStart", self.payload(source="startup"))
         self.assertEqual(code, 0)
-        self.assertIn(imported.strip(), out)
+        self.assertIn(imported.strip(), "\n".join(out.splitlines()))
         self.assertIn("Check the startup alert", out)
         self.assertIn("A global decision", out)
         self.assertNotIn("Compact startup", out)
+        self.assertNotIn("read MEMORY.md.", out)
 
     def test_engine_missing_and_garbage_never_break(self):
         code, out, _ = self.hook("SessionStart", self.payload(), env=self.env(LACK_HOME=str(self.tmp / "none")))
