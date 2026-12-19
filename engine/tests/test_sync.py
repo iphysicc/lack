@@ -100,6 +100,71 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(res.committed)
         self.assertTrue(res.messages)
 
+    def secret(self):
+        return "key: %s\n" % ("sk-ant-" + "C" * 24)
+
+    def test_staged_deletion_and_rename_are_committed(self):
+        self.write(self.a, "notes/a.md", note_text("a"))
+        self.write(self.a, "notes/b.md", note_text("b"))
+        sync.sync(self.a)
+        git(self.a.root, "rm", "-q", "notes/a.md")
+        git(self.a.root, "mv", "notes/b.md", "notes/c.md")
+        res = sync.sync(self.a)
+        self.assertEqual(res.messages, [])
+        self.assertEqual(git(self.a.root, "status", "--porcelain").strip(), "")
+        self.assertEqual(sorted(git(self.a.root, "ls-files", "notes").split()), ["notes/c.md"])
+
+    def test_a_pre_staged_secret_is_never_committed(self):
+        self.write(self.a, "notes/s.md", note_text("s") + self.secret())
+        git(self.a.root, "add", "notes/s.md")
+        self.write(self.a, "notes/ok.md", note_text("ok"))
+        res = sync.sync(self.a)
+        self.assertIn("notes/s.md", res.blocked)
+        self.assertNotIn("notes/s.md", git(self.origin, "ls-tree", "-r", "--name-only", "main"))
+        self.assertIn("notes/ok.md", git(self.origin, "ls-tree", "-r", "--name-only", "main"))
+
+    def test_glob_characters_in_a_name_do_not_pull_in_a_blocked_file(self):
+        self.write(self.a, "notes/foo1.md", note_text("foo1") + self.secret())
+        self.write(self.a, "notes/foo[1].md", note_text("foo-1"))
+        res = sync.sync(self.a)
+        tracked = git(self.a.root, "ls-files").split("\n")
+        self.assertIn("notes/foo[1].md", tracked)
+        self.assertNotIn("notes/foo1.md", tracked)
+        self.assertIn("notes/foo1.md", res.blocked)
+
+    def test_a_nested_repository_is_not_committed(self):
+        nested = self.a.root / "tmp" / "repo"
+        nested.mkdir(parents=True)
+        git(nested, "init", "-q")
+        (nested / "f").write_text("x", encoding="utf-8")
+        self.write(self.a, "notes/x.md", note_text("x"))
+        sync.sync(self.a)
+        self.assertNotIn("tmp/repo", git(self.a.root, "ls-files", "-s"))
+
+    def test_first_sync_pushes_to_an_empty_remote(self):
+        empty = self.tmp / "empty.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(empty)], check=True, capture_output=True)
+        root = self.tmp / "fresh"
+        root.mkdir()
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "t")
+        git(root, "config", "user.email", "t@t")
+        git(root, "remote", "add", "origin", str(empty))
+        brain = core.Brain(root, host="f")
+        (root / "notes").mkdir()
+        (root / "notes" / "x.md").write_text(note_text("x"), encoding="utf-8")
+        res = sync.sync(brain)
+        self.assertTrue(res.pushed, res.messages)
+        self.assertIn("notes/x.md", git(empty, "ls-tree", "-r", "--name-only", "main"))
+
+    def test_quick_sync_with_nothing_to_push_stays_off_the_network(self):
+        sync.sync(self.a)
+        git(self.a.root, "remote", "set-url", "origin", str(self.tmp / "gone.git"))
+        before = (self.a.root / ".git" / "FETCH_HEAD").stat().st_mtime_ns
+        res = sync.sync(self.a, quick=True)
+        self.assertEqual(res.messages, [])
+        self.assertEqual((self.a.root / ".git" / "FETCH_HEAD").stat().st_mtime_ns, before)
+
     def test_no_git_is_silent(self):
         root = self.tmp / "plain"
         root.mkdir()

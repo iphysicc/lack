@@ -33,7 +33,8 @@ def hook_command(brain: core.Brain, event: str) -> str:
     return "sh %s/engine/lack hook %s" % (_tilde(brain.root), event)
 
 
-LEGACY_GUARD = "/engine/guard/bash-guard.py"     # the bash guard an older engine wired into PreToolUse
+LEGACY_GUARD = "/engine/guard/bash-guard.py"
+LEGACY_EVENTS = ("PreToolUse", "SessionEnd")        # events an older engine wired and this one does not     # the bash guard an older engine wired into PreToolUse
 
 
 def _dq(s: str) -> str:
@@ -47,8 +48,21 @@ def _legacy_lack_hook(brain: core.Brain, h) -> bool:
     """A hook an older engine wrote that this engine no longer uses: the bash guard and the session-end hook."""
     if not (isinstance(h, dict) and isinstance(h.get("command"), str)):
         return False
-    c = h["command"]
-    return LEGACY_GUARD in c or c == hook_command(brain, "session-end")
+    c = h["command"].replace("\\", "/")
+    return LEGACY_GUARD in c or (" hook session-end" in c and "lack" in c)
+
+
+def legacy_hooks_left(brain: core.Brain, settings_path: Optional[Path] = None) -> bool:
+    """True when the Claude settings file still holds a hook an older Lack engine wrote."""
+    path = settings_path or Path.home() / ".claude" / "settings.json"
+    try:
+        hooks = json.loads(path.read_text(encoding="utf-8-sig")).get("hooks")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not isinstance(hooks, dict):
+        return False
+    return any(_legacy_lack_hook(brain, h) for entries in hooks.values() if isinstance(entries, list)
+               for e in entries if isinstance(e, dict) and isinstance(e.get("hooks"), list) for h in e["hooks"])
 
 
 def settings_fragment(brain: core.Brain) -> dict:
@@ -410,7 +424,8 @@ def _merge_settings(brain: core.Brain, old: dict, replace: List[str]) -> dict:
                 new["hooks"][event] = [e for e in (_without(e, lambda h: _legacy_lack_hook(brain, h))
                                                    for e in entries) if e is not None]
             continue
-        out = [e for e in (_without(e, lambda h: _legacy_lack_hook(brain, h) or _replaced(h, replace))
+        own = event in LEGACY_EVENTS
+        out = [e for e in (_without(e, lambda h: _legacy_lack_hook(brain, h) or (own and _replaced(h, replace)))
                            for e in entries) if e is not None]
         if out or not entries:
             new["hooks"][event] = out

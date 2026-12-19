@@ -130,7 +130,7 @@ sh ~/lack/engine/lack update --skip <sha>    # stop mentioning this version
 
 Your rules, notes and other skills are never touched. After applying, run `lack setup --apply` and `lack skills`. Your other machines receive the new engine with their next sync; run `lack setup --apply` there too. To turn the daily check off, set `"upstream_check": false` in `.local/config.json`.
 
-**Coming from an engine with gates (before the slim engine):** apply the update on one machine with `lack update --apply <sha>`. Each other machine still runs the old engine, which holds the incoming engine change until you run `lack approve remote <sha>` there once; after that, run `lack setup --apply` (and the Codex `install.py`, if you use it) on that machine to drop the old guard hooks.
+**Coming from an engine with gates (before the slim engine):** apply the update on one machine with `lack update --apply <sha>`. Each other machine still runs the old engine, which holds the incoming engine change until you run `lack approve remote <sha>` there once; after that, run `lack setup --apply` (and the Codex `install.py`, if you use it) on that machine to drop the old guard hooks. Until then `engine/guard/bash-guard.py` is an allow-all stub, so a leftover guard entry never blocks a command; the session summary reminds you while one is left.
 
 ## Antigravity
 

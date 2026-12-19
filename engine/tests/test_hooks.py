@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -148,6 +149,28 @@ class PostWrite(Base):
         self.assertEqual(out.context, "")
 
 
+class Legacy(Base):
+    def test_retired_guard_stub_allows_and_keeps_the_old_sentinel(self):
+        stub = ENGINE / "guard" / "bash-guard.py"
+        self.assertEqual(stub.read_text(encoding="utf-8").rstrip("\n").split("\n")[-1], "# bash-guard: end of file")
+        res = subprocess.run([sys.executable, "-I", str(stub)], input="{}", capture_output=True, text=True)
+        self.assertEqual((res.returncode, res.stdout), (0, ""))
+        ag = ENGINE / "adapters" / "antigravity" / "hooks" / "pre-tool-use.py"
+        res = subprocess.run([sys.executable, str(ag)], input="{}", capture_output=True, text=True)
+        self.assertEqual(json.loads(res.stdout), {"decision": "allow"})
+
+    def test_session_start_warns_about_old_hooks_in_settings(self):
+        settings = self.home / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"hooks": {"SessionEnd": [{"hooks": [
+            {"type": "command", "command": "sh ~/lack/engine/lack hook session-end"}]}]}}), encoding="utf-8")
+        out = hooks.handle(self.brain, self.ev("session-start", source="startup"))
+        self.assertIn(hooks.LEGACY_HOOKS, out.context)
+        settings.write_text("{}", encoding="utf-8")
+        out = hooks.handle(self.brain, self.ev("session-start", source="startup"))
+        self.assertNotIn(hooks.LEGACY_HOOKS, out.context)
+
+
 class PostRead(Base):
     def test_reading_a_note_shows_its_decisions_once_per_session(self):
         p = self.good_note("alpha")
@@ -184,6 +207,15 @@ class Stop(Base):
         self.assertIn("not committed: notes/leak.md", out.stderr)
         self.assertNotIn("sk-ant-", out.stderr)
         self.assertEqual(self.stop(stop_active=True).exit_code, 0)
+
+    def test_continuation_turn_still_syncs_and_never_blocks(self):
+        p = self.secret_note("leak")
+        self.write_ev(str(p))
+        self.good_note("fixed")
+        out = self.stop(stop_active=True)
+        self.assertEqual(out.exit_code, 0)
+        self.assertIn("notes/fixed.md", git(self.root, "ls-files"))
+        self.assertIn("notes/leak.md", (self.brain.local / hooks.PENDING_FILE).read_text(encoding="utf-8"))
 
     def test_someone_elses_blocked_file_waits_for_the_next_session(self):
         self.secret_note("leak")

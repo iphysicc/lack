@@ -59,6 +59,8 @@ WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit", "NotebookEdit"))
 IGNORED_TOP = frozenset((".git", ".local"))
 READ_IGNORED_TOP = frozenset((".git", ".local", "engine"))
 PENDING_FILE = "pending-messages"
+LEGACY_HOOKS = ("~/.claude/settings.json still has hooks an older Lack engine wrote (bash guard or session-end): "
+                "run lack setup --apply to remove them.")
 RULE_WRITES_FILE = "rule-writes.tsv"     # epoch, session: rules/ writes by Codex and Antigravity (lack corrections)
 _MSYS_DRIVE_RE = re.compile(r"^/(?:cygdrive/)?([A-Za-z])(/.*|)$")
 
@@ -237,6 +239,8 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
         parts.extend(setup.install_skills(brain))
     except Exception as e:  # noqa: BLE001
         parts.append(_failed("skills", e))
+    if ev.agent == "claude" and setup.legacy_hooks_left(brain):
+        parts.append(LEGACY_HOOKS)
     if ev.cwd and os.path.isdir(ev.cwd):
         try:
             from . import recall
@@ -401,7 +405,11 @@ def _touches_brain(brain: core.Brain, ev: core.Event) -> bool:
     if ev.cwd and brain.rel(ev.cwd) is not None:
         return True
     cmd = ev.command.replace("\\", "/")
-    return root in cmd or "~/" + brain.root.name in cmd or "$HOME/" + brain.root.name in cmd
+    forms = [root, "~/" + brain.root.name, "$HOME/" + brain.root.name]
+    if len(root) > 2 and root[1] == ":":                     # Git Bash spells C:/x as /c/x
+        forms.append("/" + root[0].lower() + root[2:])
+    low = cmd.lower() if os.name == "nt" else cmd
+    return any((f.lower() if os.name == "nt" else f) in low for f in forms)
 
 
 def _post_bash_lint(brain: core.Brain, ev: core.Event) -> str:
@@ -440,8 +448,6 @@ def _append_pending(brain: core.Brain, lines: List[str]) -> None:
 def _stop(brain: core.Brain, ev: core.Event) -> HookOutput:
     """Commit and push. A file this session wrote that cannot be committed continues the turn once (exit 2); other
     messages wait for the next session start."""
-    if ev.stop_active:
-        return HookOutput()
     try:
         from . import index
         index.write_index(brain)                 # shell writes never passed through post-tool
@@ -454,8 +460,10 @@ def _stop(brain: core.Brain, ev: core.Event) -> HookOutput:
     rest = [m for m in res.messages if m not in mine_msgs]
     if rest:
         _append_pending(brain, rest)
-    if mine:
+    if mine and not ev.stop_active:          # a continuation turn is never sent back again
         return HookOutput(exit_code=2, stderr="\n".join(mine_msgs + [STOP_BLOCKED_TAIL]))
+    if mine:
+        _append_pending(brain, mine_msgs)
     return HookOutput()
 
 

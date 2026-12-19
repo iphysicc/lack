@@ -144,6 +144,12 @@ class ApplyRevertTests(ApplyBase):
         self.assertEqual([x["command"] for e in h["PreToolUse"] for x in e["hooks"]], ["my-own-bash-check"])
         self.assertEqual(self.doctor(), [])
 
+    def test_replace_leaves_user_hooks_in_events_lack_never_used(self):
+        self.settings.write_text(json.dumps({"hooks": {"Notification": [{"hooks": [
+            {"type": "command", "command": "notify ~/.claude/memory/x"}]}]}}), encoding="utf-8")
+        self.apply(replace=[".claude/memory/"])
+        self.assertEqual(len(self.load()["hooks"]["Notification"]), 1)
+
     def test_unrelated_settings_hooks_and_order_preserved(self):
         before = {
             "model": "x", "env": {"A": "\u00fc\u00e7"},
