@@ -131,15 +131,12 @@ def run(brain: core.Brain, owner: Optional[str], assistant: Optional[str], langu
     core.atomic_write(cfg_path, json.dumps(cfg, indent=2) + "\n")
     msgs.append("set english_only=%s in .local/config.json" % ("true" if english_brain else "false"))
     if written:
-        # Commit what init wrote (sync leaves files written outside a session alone for two minutes), and
-        # count the starter rules as reviewed: the owner just chose them.
+        # Commit what init wrote, so the first sync pushes it.
         rc, _, err = brain.git("add", "--", *written)
         if rc == 0:
             rc, _, err = brain.git("commit", "-q", "-m", "lack init: starter rules and profile for %s" % owner,
                                    "--", *written)
         if rc == 0:
-            from . import sync
-            sync.rules_review_ack(brain)
             msgs.append("committed %s; lack sync pushes it" % ", ".join(written))
         else:
             msgs.append("could not commit (%s); set git user.name and user.email in %s, then commit %s yourself"

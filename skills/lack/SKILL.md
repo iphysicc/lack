@@ -1,6 +1,6 @@
 ---
 name: lack
-description: "How to read and write the brain (~/lack): where each kind of fact goes, the save filter, note and decision format, sync and approval gates. Load before any brain or skill edit."
+description: "How to read and write the brain (~/lack): where each kind of fact goes, the save filter, note and decision format, sync. Load before any brain or skill edit."
 ---
 
 # Writing to the brain (`~/lack`)
@@ -10,7 +10,7 @@ The engine (`sh ~/lack/engine/lack <command>`, below just `lack`; `lack setup --
 ## Where a fact goes (one place only)
 | Kind | Place | Loaded |
 |---|---|---|
-| How the assistant behaves on every machine | `rules/*.md` | every session; the owner reviews each change |
+| How the assistant behaves on every machine | `rules/*.md` | every session; show the owner each change |
 | Physics of one machine (RAM, deploy style, git hygiene) | `machines/<host>/*.md` (that machine's `~/.claude/CLAUDE.md` changes only after the owner's explicit yes) | index on that machine |
 | A repeatable procedure with commands | `skills/<name>/SKILL.md` | on demand |
 | Current state of a product or infra topic | `notes/<area>.md`, one per area | via the index |
@@ -79,17 +79,10 @@ What was decided, why, and what would reopen it.
 - `lack check` lints the whole brain; a hook runs the fast form after each edit and reports findings to you. Fix them before finishing.
 - `lack index` rebuilds `MEMORY.md`. Hooks do this for you.
 - `lack decisions <area>` lists an area's active and rejected decisions.
-- `lack sync` commits and pushes. The stop hook commits only the files your session wrote; files changed through Bash, or by the owner in Obsidian, are committed once they have been still for two minutes. A file another live session wrote is left to that session, until someone else changes it afterwards.
-- `lack usage` reports shell excerpts, skill file reads and skill invocations separately. Check why before treating a note as unused.
+- `lack sync` commits every changed brain file (except `.local/` and `MEMORY.md`), merges `origin/main` and pushes. The stop hook runs it at the end of each turn. A file with a secret-like line, a conflict marker or hidden characters is not committed: if your session wrote it, the stop hook sends you back to fix it. A merge conflict aborts the merge and names the files; resolve it with plain git.
 - `lack corrections` finds candidate corrections in supported local transcripts. Claude records rule writes in the transcript. For Codex and Antigravity, the engine associates the preceding user turn with a same-session rule write logged by the hook. This is a heuristic. Propose changes and never write from the list alone.
-- `lack skilltest <skill>` starts real isolated sessions with the prompts in `skills/<skill>/triggers.json` and reports whether the skill loaded. Run it after changing a skill's `description`.
-- The monthly sweep that ties these together is the `lack-sweep` skill.
 
-## Gates
-- **Remote gate.** Only plain notes merge from the remote on their own: `notes/*.md`, `me/*.md`, `decisions/*.md`, `machines/<host>/*.md` and `open.md`. Every other incoming change (`engine/`, `rules/`, `skills/`, `README.md`, git config files) waits until the owner approves that exact commit. The summary tells you when this is pending: show the owner the diff it names, and only after they agree run `lack approve remote <sha>`; the bash guard asks him to confirm. An unexpected change means the GitHub account needs checking, not approving. When you change a gated path, tell the owner the other machine will ask.
-- **Refused paths.** Sync never merges symlinks, submodules, harness config (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) or anything under `.local/`, approved or not. If it reports them, tell the owner and do not merge by hand.
-- **Rules review.** Your edits to `rules/` take effect at once, and the owner reviews them after: show them `lack review` in your reply, then run `lack review --ack` once they have seen it.
+## Rules and skills
+- Your edits to `rules/` take effect at once. Show the owner the diff in your reply.
 - Installed skill copies under `~/.claude/skills/` are overwritten at session start. Edit the source in `~/lack/skills/`.
-
-## Delegating brain edits
-Give a subagent the exact files, what to verify, and what not to touch (`rules/`, `engine/`, other notes). It does not commit. Read its diff before you accept it. A whole session started as a worker (told not to write the brain) is launched with `LACK_WORKER=1` in its environment, or, when it is started where no environment can be passed (the Claude app, `create_session`), marked with `touch ~/lack/.local/workers/<its canonical session id>` (the id the hooks use: Claude's session id as is, `codex_<thread id>` for Codex). Its session end is then not reported as memory debt, it never syncs, and a brain file it writes stays uncommitted until a lead session takes it over; the session summary names such files.
+- Add a skill only when the owner asks for one.

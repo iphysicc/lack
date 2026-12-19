@@ -27,18 +27,16 @@ HOOK = os.path.join(HERE, "hooks", "codex-hook.py")
 RULES = os.path.join(HERE, "bridge-rules.md")
 MARK = "adapters/codex/hooks/codex-hook.py"
 # Skills that only make sense in Claude Code, or that start Codex itself.
-SKILL_EXCLUDE = ["subagent-routing", "codex-agent", "antigravity-agent"]
+SKILL_EXCLUDE = ["codex-agent", "antigravity-agent"]
 EVENTS = [  # (event, matcher, timeout)
-    ("SessionStart", None, 60), ("PreToolUse", "Bash", 30), ("PostToolUse", "Bash|apply_patch", 30),
-    ("Stop", None, 45), ("PreCompact", None, 15), ("SessionEnd", None, 15),
+    ("SessionStart", None, 60), ("PostToolUse", "Bash|apply_patch", 30),
+    ("Stop", None, 45), ("PreCompact", None, 15),
 ]
 
 
 def command(event):
-    # PreToolUse fails closed: any non-zero status from the script (a crash, a missing file) becomes a block.
-    tail = " || exit 2" if event == "PreToolUse" else ""
     path = HOOK.replace("\\", "/") if os.name == "nt" else HOOK
-    return "python3 %s %s%s" % (json.dumps(path), event, tail)
+    return "python3 %s %s" % (json.dumps(path), event)
 
 
 def wanted_hooks():

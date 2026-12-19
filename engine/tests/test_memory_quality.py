@@ -4,7 +4,7 @@ import re
 import time
 from unittest import mock
 
-from lacklib import check, corrections, recall, usage
+from lacklib import check, corrections, recall
 from tests.test_hooks import Base, note_text
 
 
@@ -112,20 +112,6 @@ class Quality(Base):
                              command="cat notes/{alpha,beta}.md").context
             for name in ("alpha", "beta"):
                 self.assertIn("Choose " + name, text)
-        self.post("Bash", cwd=str(self.root), command="head -1 notes/alpha.md")
-        c = usage.counts(self.brain)
-        self.assertEqual(c["read", "notes/alpha.md"], 3)
-        self.assertEqual(c["partial", "notes/alpha.md"], 1)
-
-    def test_skill_read_distinct_from_invocation(self):
-        p = self.write("skills/demo/SKILL.md", "Example")
-        self.post("Read", file_path=str(p))
-        with mock.patch.object(usage, "_window_covered", return_value=True), \
-                mock.patch.object(usage, "_old_enough", return_value=True):
-            self.assertNotIn("demo", usage._skills_never_used(self.brain, 30))
-
-        self.assertNotIn(("skill", "demo"), usage.counts(self.brain))
-        self.assertIn("demo 1", usage.report(self.brain))
 
     def test_nested_review_days(self):
         self.write("notes/example.md", note_text("example").replace("  type: project", "  type: project\n  review_days: 0"))

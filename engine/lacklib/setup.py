@@ -9,10 +9,8 @@ import copy
 import hashlib
 import json
 import os
-import re
 import shutil
 import stat
-import subprocess
 import time
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
@@ -35,30 +33,7 @@ def hook_command(brain: core.Brain, event: str) -> str:
     return "sh %s/engine/lack hook %s" % (_tilde(brain.root), event)
 
 
-GUARD_SENTINEL = "# bash-guard: end of file"
-GUARD_TIMEOUT = 30          # hook timeout in settings; the wrapper stops the guard itself after 8 s (+2 s kill)
-# The only command allowed while the guard cannot run: a plain clone of the brain's own repository
-# (its `origin`, read when the hook is written, since the brain may be gone when the hook needs it).
-# Matched against the hook JSON on stdin; no options, no URL schemes other than https, no metacharacters.
-# The clone target must be ~/lack, $HOME/lack or an absolute path ending in /lack.
-ORIGIN_RE = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
-RECOVERY_TARGET_RE = r'(~/lack|\$HOME/lack|(/[A-Za-z0-9._~-]+)*/lack)"'
-
-
-def recovery_url(brain: core.Brain) -> Optional[str]:
-    """The brain's GitHub origin as https://github.com/<owner>/<repo>, or None (then nothing is let through)."""
-    rc, out, _ = brain.git("remote", "get-url", "origin", timeout=10)
-    m = ORIGIN_RE.fullmatch(out.strip()) if rc == 0 else None
-    if not m or m.group(2) in (".", "..") or m.group(2).endswith("."):
-        return None
-    return "https://github.com/%s/%s" % (m.group(1), m.group(2))
-
-
-def recovery_re(brain: core.Brain) -> Optional[str]:
-    url = recovery_url(brain)
-    if url is None:
-        return None
-    return r'"command" *: *"git clone ' + url.replace(".", r"\.") + r'(\.git)? ' + RECOVERY_TARGET_RE
+LEGACY_GUARD = "/engine/guard/bash-guard.py"     # the bash guard an older engine wired into PreToolUse
 
 
 def _dq(s: str) -> str:
@@ -68,35 +43,12 @@ def _dq(s: str) -> str:
     return s
 
 
-def guard_command(brain: core.Brain) -> str:
-    """Fail-closed wrapper for the bash guard (a one-liner for the settings file).
-
-    The command is allowed only on a positive signal: the guard file exists, its last line is the
-    sentinel (a truncated file never passes), a real Python 3 and `timeout` exist, and the guard
-    itself exits 0. Python runs isolated (-I): no PYTHONPATH, and no module planted next to the
-    guard file can shadow json/re/os. Anything else blocks (exit 2): missing or cut-off file, no Python, no timeout,
-    crash, timeout, odd exit code. While the guard cannot run, only a plain
-    `git clone https://github.com/<owner>/<repo-with-lack> <path>` is let through so a lost brain
-    can be restored.
-    """
-    t = _tilde(brain.root)
-    rre = recovery_re(brain)
-    root = "$HOME" + _dq(t[1:]) if t.startswith("~") else _dq(t)
-    msg = ("bash-guard: guard file missing or incomplete (" + _dq(t) + "/engine/guard), or Python 3 or timeout "
-           "missing; command blocked (only a plain git clone of the lack repo is allowed). Restore the brain "
-           "or install the missing tool; fix the hook with the Edit tool; notify the owner.")
-    return (
-        'G="' + root + '/engine/guard/bash-guard.py"; PY=""; '
-        'for c in python3 python py; do p=$(command -v "$c") && '
-        "\"$p\" -c 'import sys; sys.exit(sys.version_info[0] < 3)' </dev/null >/dev/null 2>&1 "
-        '&& { PY="$p"; break; }; done; T=$(command -v timeout); '
-        'if [ -f "$G" ] && [ -n "$PY" ] && [ -n "$T" ] && '
-        '[ "$(tail -n 1 "$G" | tr -d \'\\r\')" = "' + GUARD_SENTINEL + '" ]; then '
-        '"$T" -k 2 8 "$PY" -I "$G"; rc=$?; [ "$rc" -eq 0 ] && exit 0; '
-        '[ "$rc" -eq 2 ] || echo "bash-guard errored (exit $rc); command blocked. Do not bypass; ask the owner." >&2; exit 2; fi; '
-        + ("grep -qE '" + rre + "' && exit 0; " if rre else "") +
-        'echo "' + msg + '" >&2; exit 2'
-    )
+def _legacy_lack_hook(brain: core.Brain, h) -> bool:
+    """A hook an older engine wrote that this engine no longer uses: the bash guard and the session-end hook."""
+    if not (isinstance(h, dict) and isinstance(h.get("command"), str)):
+        return False
+    c = h["command"]
+    return LEGACY_GUARD in c or c == hook_command(brain, "session-end")
 
 
 def settings_fragment(brain: core.Brain) -> dict:
@@ -113,9 +65,6 @@ def settings_fragment(brain: core.Brain) -> dict:
             "Stop": [entry("stop", 45)],
             "PostToolUse": [entry("post-tool", 15, POST_TOOL_MATCHER)],
             "PreCompact": [entry("pre-compact", 10)],
-            "SessionEnd": [entry("session-end", 10)],
-            "PreToolUse": [{"matcher": "Bash", "hooks": [
-                {"type": "command", "command": guard_command(brain), "timeout": GUARD_TIMEOUT}]}],
         },
     }
 
@@ -152,7 +101,7 @@ def doctor(brain: core.Brain, settings_path: Optional[Path] = None, claude_md: O
         problems.append("autoMemoryDirectory is %r, expected %s" % (have_dir, want["autoMemoryDirectory"]))
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
     if settings.get("disableAllHooks") is True:
-        problems.append("disableAllHooks is true in %s: no hook runs, including the bash guard. Remove it." % settings_path)
+        problems.append("disableAllHooks is true in %s: no brain hook runs. Remove it." % settings_path)
     for event, entries in want["hooks"].items():
         needle = entries[0]["hooks"][0]["command"]
         entries_have = [e for e in hooks.get(event, []) if isinstance(e, dict)
@@ -165,37 +114,15 @@ def doctor(brain: core.Brain, settings_path: Optional[Path] = None, claude_md: O
                     problems.append("the PostToolUse hook has matcher %r, expected %r: some tool calls (reads, "
                                     "skills) would not reach the brain (run: lack setup --apply)"
                                     % (e.get("matcher"), POST_TOOL_MATCHER))
-        elif event == "PreToolUse":
-            for e in entries_have:
-                if e.get("matcher") != "Bash":
-                    problems.append("the bash guard entry has matcher %r, expected 'Bash': the guard would not "
-                                    "run on Bash commands (run: lack setup)" % (e.get("matcher"),))
-                for h in e.get("hooks", []):
-                    to = h.get("timeout") if isinstance(h, dict) and h.get("command") == needle else None
-                    if to is not None and (not isinstance(to, (int, float)) or isinstance(to, bool) or to < 12):
-                        problems.append("the bash guard hook timeout is %r, expected %d: a hook timeout lets the "
-                                        "command through (run: lack setup)" % (to, GUARD_TIMEOUT))
-            stale = [h for e in hooks.get(event, []) if isinstance(e, dict)
-                     for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else [])
-                     if _is_copy(h, needle) and h.get("command") != needle]
-            if stale:
-                problems.append("an older copy of the bash guard is still in %s, so the guard runs twice "
-                                "(run: lack setup --apply)" % settings_path)
-    guard = brain.root / "engine" / "guard" / "bash-guard.py"
-    try:
-        last = guard.read_text(encoding="utf-8").rstrip("\r\n").split("\n")[-1].rstrip("\r")
-    except (OSError, ValueError):
-        last = None
-    if last is None:
-        problems.append("the bash guard file %s is missing or unreadable: every Bash command is blocked except a "
-                        "plain git clone of the lack repo" % guard)
-    elif last != GUARD_SENTINEL:
-        problems.append("the bash guard file %s lacks its end-of-file sentinel (truncated?): every Bash command is "
-                        "blocked. Restore it from git" % guard)
+    legacy = [h for entries in hooks.values() if isinstance(entries, list) for e in entries if isinstance(e, dict)
+              for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else []) if _legacy_lack_hook(brain, h)]
+    if legacy:
+        problems.append("%s still has hooks an older Lack engine wrote (bash guard or session-end) (run: lack setup "
+                        "--apply)" % settings_path)
     try:
         cmd_path, cmd_state = _command_state(brain)
         if cmd_state in ("missing", "outdated"):
-            problems.append("the lack command is %s in %s: commands the engine names (lack sync, lack approve) "
+            problems.append("the lack command is %s in %s: commands the engine names (lack sync, lack recall) "
                             "would not run as written (run: sh %s/engine/lack setup --apply)"
                             % ("not installed" if cmd_state == "missing" else "outdated", cmd_path.parent,
                                _tilde(brain.root)))
@@ -346,8 +273,6 @@ def remove_command(brain: core.Brain) -> List[str]:
 
 
 BACKUP_RECORD = ".lack-setup-backup.json"
-PROBE_OK_COMMAND = "echo lack-probe"
-PROBE_BLOCK_COMMAND = "lack-guard-probe"
 
 
 def _default_paths(settings_path: Optional[Path], claude_md: Optional[Path]) -> Tuple[Path, Path]:
@@ -427,25 +352,9 @@ def _new_backup_path(path: Path) -> Path:
     return _unique_sibling(path, "lack-backup")
 
 
-def _guard_family(command: str) -> Optional[str]:
-    """The `G="<path>/engine/guard/bash-guard.py"` head of a guard wrapper, or None for any other command.
-    A wrapper written by an older engine (other message text, other recovery URL) has the same head, so an
-    update replaces it instead of leaving two guards side by side."""
-    if command.startswith('G="') and GUARD_SENTINEL in command:
-        head = command.split(";", 1)[0]
-        if head.endswith('/engine/guard/bash-guard.py"'):
-            return head
-    return None
-
-
 def _is_copy(h, cmd: str) -> bool:
-    """True when hook `h` runs `cmd` or an older version of the same Lack guard."""
-    if not (isinstance(h, dict) and isinstance(h.get("command"), str)):
-        return False
-    if h["command"] == cmd:
-        return True
-    fam = _guard_family(cmd)
-    return fam is not None and _guard_family(h["command"]) == fam
+    """True when hook `h` runs `cmd`."""
+    return isinstance(h, dict) and h.get("command") == cmd
 
 
 def _same_hook_entry(a: dict, b: dict) -> bool:
@@ -469,17 +378,7 @@ def _merge_settings(brain: core.Brain, old: dict, replace: List[str]) -> dict:
         have = new["hooks"].get(event, [])
         if not isinstance(have, list):
             raise ValueError("hooks.%s in the settings file is not a list" % event)
-        kept = []
-        for entry in have:
-            if replace and isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
-                inner = [h for h in entry["hooks"]
-                         if not (isinstance(h, dict) and isinstance(h.get("command"), str)
-                                 and any(r in h["command"] for r in replace))]
-                if len(inner) != len(entry["hooks"]):
-                    if not inner:
-                        continue            # the whole entry belonged to the old system
-                    entry = dict(entry, hooks=inner)
-            kept.append(entry)
+        kept = [e for e in (_without(e, lambda h: _replaced(h, replace)) for e in have) if e is not None]
         for lack_entry in lack_entries:
             cmd = lack_entry["hooks"][0]["command"]
             if any(_same_hook_entry(e, lack_entry) for e in kept):
@@ -503,7 +402,36 @@ def _merge_settings(brain: core.Brain, old: dict, replace: List[str]) -> dict:
                 rebuilt.append(lack_entry)
             kept = rebuilt
         new["hooks"][event] = kept
+    # Drop what an older engine (or the --replace'd old system) wired into events this engine no longer uses.
+    for event in list(new["hooks"]):
+        entries = new["hooks"][event]
+        if event in frag["hooks"] or not isinstance(entries, list):
+            if isinstance(entries, list):
+                new["hooks"][event] = [e for e in (_without(e, lambda h: _legacy_lack_hook(brain, h))
+                                                   for e in entries) if e is not None]
+            continue
+        out = [e for e in (_without(e, lambda h: _legacy_lack_hook(brain, h) or _replaced(h, replace))
+                           for e in entries) if e is not None]
+        if out or not entries:
+            new["hooks"][event] = out
+        else:
+            del new["hooks"][event]
     return new
+
+
+def _replaced(h, replace: List[str]) -> bool:
+    return bool(replace) and isinstance(h, dict) and isinstance(h.get("command"), str) \
+        and any(r in h["command"] for r in replace)
+
+
+def _without(entry, drop):
+    """The entry without the hooks drop() matches; None when nothing of it is left."""
+    if not (isinstance(entry, dict) and isinstance(entry.get("hooks"), list)):
+        return entry
+    inner = [h for h in entry["hooks"] if not drop(h)]
+    if len(inner) == len(entry["hooks"]):
+        return entry
+    return dict(entry, hooks=inner) if inner else None
 
 
 def _drop_other_copies(kept: list, lack_entry: dict, cmd: str) -> list:
@@ -524,72 +452,6 @@ def _drop_other_copies(kept: list, lack_entry: dict, cmd: str) -> list:
             continue
         out.append(e)
     return out
-
-
-def _guard_problem(brain: core.Brain, settings: dict) -> Optional[str]:
-    """Why the merged settings would leave Bash commands unguarded, or None."""
-    if settings.get("disableAllHooks") is True:
-        return "disableAllHooks is true in the settings file: no hook would run, including the bash guard. Remove it first."
-    want = guard_command(brain)
-    pre = settings.get("hooks", {}).get("PreToolUse", [])
-    stale = [h for e in (pre if isinstance(pre, list) else []) if isinstance(e, dict)
-             for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else [])
-             if _is_copy(h, want) and h.get("command") != want]
-    if stale:
-        return "an older copy of the Lack bash guard is still in the settings (run: lack setup --apply)."
-    for e in pre if isinstance(pre, list) else []:
-        if not (isinstance(e, dict) and e.get("matcher") == "Bash" and isinstance(e.get("hooks"), list)):
-            continue
-        for h in e["hooks"]:
-            if isinstance(h, dict) and h.get("command") == want:
-                to = h.get("timeout")
-                if isinstance(to, bool) or not isinstance(to, (int, float)) or to < 12:
-                    return ("the bash guard hook timeout is %r, expected %d: a hook timeout lets the command through."
-                            % (to, GUARD_TIMEOUT))
-                return None
-    return "the merged settings have no PreToolUse entry with matcher 'Bash' running the Lack bash guard."
-
-
-def _guard_file_problem(brain: core.Brain) -> Optional[str]:
-    guard = brain.root / "engine" / "guard" / "bash-guard.py"
-    try:
-        last = guard.read_text(encoding="utf-8").rstrip("\r\n").split("\n")[-1].rstrip("\r")
-    except (OSError, ValueError):
-        return "the guard file %s is missing or unreadable: every Bash command would be blocked." % guard
-    if last != GUARD_SENTINEL:
-        return "the guard file %s lacks its end-of-file sentinel (truncated?): every Bash command would be blocked." % guard
-    return None
-
-
-def probe_guard(brain: core.Brain) -> Optional[str]:
-    """Run the guard wrapper exactly as the harness would and check it decides correctly; a problem text, or None.
-
-    Two probes through `bash -c <guard_command>` with hook JSON on stdin: `echo lack-probe` must exit 0 and
-    `lack-guard-probe` must exit 2. A structurally correct wrapper can still fail on this machine (the
-    wrong `timeout` program first on PATH, a Python stub, a different HOME), and a wrapper that blocks every
-    command would lock the agent out of the shell that `lack setup --revert` itself needs. Nothing is executed:
-    the guard only reads the JSON. Tests patch this function."""
-    bash = shutil.which("bash")
-    if not bash:
-        return "no bash was found on PATH, so the guard wrapper could not be tried; install Git Bash/bash first."
-    cmd = guard_command(brain)
-    cwd = str(brain.root) if brain.root.is_dir() else None
-    for command, want in ((PROBE_OK_COMMAND, 0), (PROBE_BLOCK_COMMAND, 2)):
-        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                              "tool_input": {"command": command}, "cwd": cwd or ""}).encode("utf-8")
-        try:
-            p = subprocess.run([bash, "-c", cmd], input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               timeout=30, cwd=cwd)
-        except (OSError, subprocess.SubprocessError) as e:
-            return "probe `%s` could not run the guard wrapper (%s: %s)." % (command, type(e).__name__,
-                                                                           core.safe_text(e, 120, quote=False))
-        if p.returncode != want:
-            err = core.safe_text(p.stderr.decode("utf-8", "replace"), 400, quote=False)
-            return ("probe `%s` exited %s, expected %d. The wrapper would %s. Wrapper stderr: %s"
-                    % (command, p.returncode, want,
-                       "block every Bash command" if want == 0 else "let a command the guard must block through",
-                       err or "(empty)"))
-    return None
 
 
 def _merge_imports(text: str, replace: List[str], imports: List[str]) -> str:
@@ -644,11 +506,6 @@ def _apply(brain: core.Brain, settings_path: Path, claude_md: Path, replace: Lis
         new_settings = _merge_settings(brain, old_settings, replace)
     except ValueError as e:
         return ["%s; nothing changed." % e]
-    problem = _guard_problem(brain, new_settings) or _guard_file_problem(brain)
-    if not problem:
-        problem = probe_guard(brain)          # the structure is right; now prove it works on this machine
-    if problem:
-        return ["refusing to apply: %s Nothing was changed." % problem]
     new_text = json.dumps(new_settings, indent=2, ensure_ascii=False) + "\n"
 
     md_exists = claude_md.exists()

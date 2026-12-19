@@ -13,7 +13,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -198,12 +198,24 @@ def _scan_rule_writes(brain, cutoff: float, now: float, files: List[Path]) -> li
     return out
 
 
+def _rule_writes(brain, name):
+    """(epoch, session) rows the post-write hook logged for rules/ writes by Codex and Antigravity."""
+    try:
+        with open(brain.local / name, encoding="utf-8") as f:
+            for line in f:
+                p = line.rstrip("\n").split("\t")
+                if len(p) == 2 and p[0].isdigit():
+                    yield int(p[0]), p[1]
+    except OSError:
+        return
+
+
 def _adapter_turns(brain, cutoff, now):
     """Associate rule-write receipts with the preceding turn of the same session only."""
-    from . import transcripts, check, usage
+    from . import transcripts, check, hooks
     writes = {}
-    for when, session, kind, _ in usage._rows(brain):
-        if kind == "rule-write" and cutoff <= when <= now:
+    for when, session in _rule_writes(brain, hooks.RULE_WRITES_FILE):
+        if cutoff <= when <= now:
             writes.setdefault(session, []).append(when)
     turns = {}
     for agent, session, stamp, raw in transcripts.turns(cutoff):

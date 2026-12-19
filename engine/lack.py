@@ -5,20 +5,16 @@
     lack update [--apply SHA|--skip SHA]  show engine changes in the public template; apply after the owner agrees
     lack check [--fast] [PATH ...]   lint the brain (read-only)
     lack index                       regenerate MEMORY.md from frontmatter
-    lack sync [--quick]              commit own/settled files, merge through the gate, push
-    lack approve remote SHA          approve the gated remote changes of that commit (the owner only)
-    lack review [--ack]              show rules/ changes the owner has not reviewed; --ack after they have
+    lack sync [--quick]              commit every brain change, merge origin/main, push
     lack recall [WORDS ...]          related notes and decisions for this repository and task
     lack recall --test               verify local examples and exact note names
     lack decisions AREA              active and rejected decisions for an area
     lack summary                     the session-start summary
-    lack usage [--days N]            which notes and skills are actually read
     lack skills                      install brain skills into the harness skills directory
     lack setup [--print|--check]     hook wiring for this machine (--print: the settings JSON alone)
     lack setup --apply [--replace T] write the wiring into this machine's settings (backs up first)
     lack setup --revert              restore the settings from that backup
     lack corrections [--days N]      moments the owner corrected the agent in past sessions (candidates for rules)
-    lack skilltest SKILL             does the skill load for the prompts in its triggers.json?
     lack hook EVENT [--normalized]   harness hook entry (reads the hook JSON on stdin)
 
 Modules are imported per command so one broken module cannot take the rest down.
@@ -98,22 +94,6 @@ def cmd_sync(brain, args) -> int:
     return 1 if res.messages else 0
 
 
-def cmd_approve(brain, args) -> int:
-    from lacklib import sync
-    print(sync.approve_remote(brain, args.sha))
-    return 0
-
-
-def cmd_review(brain, args) -> int:
-    from lacklib import sync
-    if args.ack:
-        print(sync.rules_review_ack(brain))
-        return 0
-    diff = sync.rules_review_diff(brain)
-    print(diff if diff else "rules/: nothing to review.")
-    return 0
-
-
 def cmd_recall(brain, args) -> int:
     from lacklib import hooks, recall
     if args.test:
@@ -143,12 +123,6 @@ def cmd_summary(brain, args) -> int:
     return 0
 
 
-def cmd_usage(brain, args) -> int:
-    from lacklib import usage
-    print(usage.report(brain, days=args.days))
-    return 0
-
-
 def cmd_skills(brain, args) -> int:
     from lacklib import setup
     for m in setup.install_skills(brain):
@@ -160,17 +134,6 @@ def cmd_corrections(brain, args) -> int:
     from lacklib import corrections
     print(corrections.mark(brain) if args.mark else corrections.report(brain, days=args.days))
     return 0
-
-
-def cmd_skilltest(brain, args) -> int:
-    from lacklib import skilltest
-    try:
-        results = skilltest.run(brain, args.skill, model=args.model, runs=args.runs, limit=args.limit)
-    except ValueError as e:
-        print("lack skilltest: %s" % e)
-        return 2
-    print(skilltest.report(results, args.skill))
-    return 0 if all(r.ok for r in results) else 1
 
 
 def cmd_setup(brain, args) -> int:
@@ -251,22 +214,17 @@ def main(argv=None) -> int:
     s = sub.add_parser("check"); s.add_argument("--fast", action="store_true"); s.add_argument("paths", nargs="*"); s.set_defaults(fn=cmd_check)
     s = sub.add_parser("index"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("sync"); s.add_argument("--quick", action="store_true"); s.add_argument("--session", default=""); s.set_defaults(fn=cmd_sync)
-    s = sub.add_parser("approve"); s.add_argument("what", choices=["remote"]); s.add_argument("sha"); s.set_defaults(fn=cmd_approve)
-    s = sub.add_parser("review"); s.add_argument("--ack", action="store_true"); s.set_defaults(fn=cmd_review)
     s = sub.add_parser("recall")
     s.add_argument("--test", action="store_true")
     s.add_argument("query", nargs="*")
     s.set_defaults(fn=cmd_recall)
     s = sub.add_parser("decisions"); s.add_argument("area"); s.set_defaults(fn=cmd_decisions)
     s = sub.add_parser("summary"); s.set_defaults(fn=cmd_summary)
-    s = sub.add_parser("usage"); s.add_argument("--days", type=int, default=30); s.set_defaults(fn=cmd_usage)
     s = sub.add_parser("skills"); s.set_defaults(fn=cmd_skills)
     s = sub.add_parser("setup"); s.add_argument("--print", action="store_true"); s.add_argument("--check", action="store_true")
     s.add_argument("--apply", action="store_true"); s.add_argument("--revert", action="store_true")
     s.add_argument("--replace", action="append", default=[], metavar="TEXT"); s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("corrections"); s.add_argument("--days", type=int, default=30); s.add_argument("--mark", action="store_true"); s.set_defaults(fn=cmd_corrections)
-    s = sub.add_parser("skilltest"); s.add_argument("skill"); s.add_argument("--model", default="sonnet")
-    s.add_argument("--runs", type=int, default=1); s.add_argument("--limit", type=int, default=None); s.set_defaults(fn=cmd_skilltest)
     s = sub.add_parser("hook"); s.add_argument("event"); s.add_argument("--normalized", action="store_true"); s.set_defaults(fn=cmd_hook)
 
     raw_argv = sys.argv[1:] if argv is None else list(argv)

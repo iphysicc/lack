@@ -52,7 +52,6 @@ class Base(unittest.TestCase):
         git(self.root, "config", "user.name", "t")
         git(self.root, "config", "user.email", "t@t")
         (self.root / ".gitignore").write_text(".local/\nMEMORY.md\n", encoding="utf-8")
-        self.guard = self.root / "engine" / "guard" / "bash-guard.py"
 
     def env(self, **extra):
         e = {k: v for k, v in os.environ.items() if k not in ("LACK_HOME", "HOME", "USERPROFILE")}
@@ -97,49 +96,15 @@ class SessionStart(Base):
         self.assertEqual(self.hook("SessionStart", None, raw="nope")[0], 0)
 
 
-class PreToolUse(Base):
-    def decide(self, cmd, **kw):
-        return self.hook("PreToolUse", self.payload(tool_name="Bash", tool_input={"command": cmd}), **kw)
+class NoGuard(Base):
+    def test_pre_tool_use_is_not_handled_and_never_blocks(self):
+        p = self.payload(tool_name="Bash", tool_input={"command": "git push --force origin main"})
+        self.assertEqual(self.hook("PreToolUse", p)[0], 0)
 
-    def test_clean_command_passes_silently(self):
-        self.assertEqual(self.decide("ls -la"), (0, "", ""))
-
-    def test_block(self):
-        code, _, err = self.decide("lack-guard-probe")
-        self.assertEqual(code, 2)
-        self.assertTrue(err.strip())
-
-    def test_ask_becomes_block(self):
-        # Codex runs a PreToolUse "ask" without prompting, so an ask must never come back as exit 0.
-        code, _, err = self.decide("git push --force origin main")
-        self.assertEqual(code, 2)
-        self.assertIn("approval", err)
-
-    def test_bad_inputs_block(self):
-        for p in (self.payload(tool_name="Bash", tool_input={}), self.payload(tool_name="Bash", tool_input={"command": "  "}),
-                  self.payload(tool_name="Bash")):
-            self.assertEqual(self.hook("PreToolUse", p)[0], 2, p)
-        self.assertEqual(self.hook("PreToolUse", None, raw="nope")[0], 2)
-        self.assertEqual(self.hook("PreToolUse", None, raw="[]")[0], 2)
-
-    def test_missing_or_cut_guard_blocks(self):
-        text = self.guard.read_text(encoding="utf-8")
-        self.guard.write_text(text.rsplit("# bash-guard: end of file", 1)[0], encoding="utf-8")
-        self.assertEqual(self.decide("ls")[0], 2)
-        self.guard.unlink()
-        self.assertEqual(self.decide("ls")[0], 2)
-
-    def test_guard_crash_and_odd_output_block(self):
-        self.guard.write_text("import sys\nsys.exit(1)\n# bash-guard: end of file\n", encoding="utf-8")
-        self.assertEqual(self.decide("ls")[0], 2)
-        self.guard.write_text("print('{\"x\": 1}')\n# bash-guard: end of file\n", encoding="utf-8")
-        self.assertEqual(self.decide("ls")[0], 2)
-
-    def test_hooks_json_command_fails_closed_when_script_is_missing(self):
+    def test_install_registers_no_pre_tool_use(self):
         inst = load("codex_install", ADAPTER / "install.py")
-        cmd = inst.command("PreToolUse").replace(str(HOOK), str(self.tmp / "missing.py"))
-        res = subprocess.run(["sh", "-c", cmd], input=b"{}", capture_output=True)
-        self.assertEqual(res.returncode, 2)
+        self.assertNotIn("PreToolUse", inst.wanted_hooks())
+        self.assertNotIn("exit 2", inst.command("Stop"))
 
 
 class PostToolUse(Base):

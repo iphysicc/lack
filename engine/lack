@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Launcher: find a real Python 3 (python3, python, py; Windows Store stubs fail the version probe)
 # and run the engine. Hooks call this file, so it must stay POSIX sh and exit 0 when Python is missing:
-# a broken brain must never block the agent. (The bash guard is wired separately and fails closed.)
+# a broken brain must never block the agent.
 #
 # `lack hook ...` does not exec Python: Python itself exits 2 for "cannot open file" and 1 for a crash, and
 # the harness reads exit 2 as "block this turn". The engine signals its one deliberate block (the stop hook

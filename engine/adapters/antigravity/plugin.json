@@ -1,6 +1,6 @@
 {
   "name": "lack",
   "displayName": "Lack",
-  "description": "Puts Antigravity under the same bash guard and the same Lack brain (memory, rules, session tracking, git sync) as Claude Code.",
-  "version": "1.0.0"
+  "description": "Connects Antigravity to the Lack brain (memory, rules, decisions, git sync) as Claude Code uses it.",
+  "version": "2.0.0"
 }

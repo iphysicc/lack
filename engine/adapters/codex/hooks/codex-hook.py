@@ -5,14 +5,12 @@ Codex sends Claude Code-shaped payloads (session_id, cwd, hook_event_name, tool_
 two differences this adapter covers: file edits arrive as `apply_patch` (the patch text in tool_input.command, no
 file_path), and there is no Read tool (reads are shell commands). Codex reads hook output like Claude Code:
 plain stdout from SessionStart is context, `hookSpecificOutput.additionalContext` from PostToolUse is context,
-exit 2 + stderr blocks a PreToolUse call or continues a Stop.
+exit 2 + stderr continues a Stop.
 
-Codex treats a PreToolUse `permissionDecision: "ask"` as allow (seen in codex-cli 0.177, `codex exec`), so the
-guard adapter turns every answer except a clean pass into a block. Codex runs a hook only while its definition
-in hooks.json is trusted (hash in config.toml `[hooks.state]`); `install.py` records that trust.
+Codex runs a hook only while its definition in hooks.json is trusted (hash in config.toml `[hooks.state]`);
+`install.py` records that trust.
 
-Every event except PreToolUse exits 0 on any failure: a broken brain must not block the agent. PreToolUse fails
-closed."""
+Every event exits 0 on any failure: a broken brain must not block the agent."""
 import json
 import os
 import re
@@ -21,11 +19,9 @@ import sys
 
 HOME = os.path.expanduser("~")
 CLAUDE_MD = os.path.join(HOME, ".claude", "CLAUDE.md")
-GUARD_SENTINEL = "# bash-guard: end of file"
 IMPORT_RE = re.compile(r"^@([^\s]+)$")
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.M)
 SYNC_BUDGET = 25        # seconds the engine may spend syncing at session start (hook timeout is 60 in hooks.json)
-BLOCK_TAIL = " Do not bypass (no wrapper script, no other tool); stop and ask the owner in the chat."
 
 
 def brain_root():
@@ -157,66 +153,6 @@ def session_start(data):
     return 0
 
 
-def guard_is_complete(path):
-    try:
-        with open(path, "rb") as f:
-            lines = f.read().decode("utf-8", errors="replace").replace("\r", "").split("\n")
-    except OSError:
-        return False
-    if lines and lines[-1] == "":
-        lines.pop()
-    return bool(lines) and lines[-1] == GUARD_SENTINEL
-
-
-def block(reason):
-    sys.stderr.write(reason.strip() + "\n")
-    return 2
-
-
-def pre_tool(data):
-    """Bash only (hooks.json matcher). Allows exactly when the guard ran, exited 0 and printed nothing."""
-    ti = data.get("tool_input")
-    cmd = ti.get("command") if isinstance(ti, dict) else None
-    if not isinstance(cmd, str):
-        return block("bash-guard adapter: no tool_input.command in the Codex payload (schema changed?); command blocked." + BLOCK_TAIL)
-    if not cmd.strip():
-        return block("bash-guard: empty command; blocked." + BLOCK_TAIL)
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else HOME
-    guard = os.path.join(brain_root(), "engine", "guard", "bash-guard.py")
-    if not guard_is_complete(guard):
-        return block("bash-guard: %s missing or incomplete; command blocked. Restore the brain (git clone of the brain repo into ~/lack, run by the owner)." % guard + BLOCK_TAIL)
-    try:
-        # session_id is the canonical id (the engine hooks' ev.session, the worker marker's name), so a worker
-        # marked only in <brain>/.local/workers/ is recognised as one.
-        res = subprocess.run([sys.executable, "-I", guard],
-                             input=json.dumps({"tool_input": {"command": cmd}, "cwd": cwd, "session_id": session_id(data)}),
-                             capture_output=True, text=True, timeout=8, check=False)
-    except subprocess.TimeoutExpired:
-        return block("bash-guard timed out after 8s; command blocked." + BLOCK_TAIL)
-    except Exception as e:  # noqa: BLE001
-        return block("bash-guard failed to run (%s: %s); command blocked." % (type(e).__name__, e) + BLOCK_TAIL)
-    if res.returncode == 2:
-        return block((res.stderr or "").strip() or "bash-guard blocked this command.")
-    if res.returncode != 0:
-        return block("bash-guard errored (exit %s) %s; command blocked." % (res.returncode, (res.stderr or "").strip()[:300]) + BLOCK_TAIL)
-    out = (res.stdout or "").strip()
-    if not out:
-        return 0
-    try:
-        hso = json.loads(out).get("hookSpecificOutput") or {}
-        decision, reason = hso.get("permissionDecision"), str(hso.get("permissionDecisionReason") or "")
-    except Exception:  # noqa: BLE001
-        decision, reason = None, ""
-    if decision == "ask":
-        # Codex would run an "ask" unprompted: it becomes a block that sends the question to the owner.
-        return block("bash-guard needs the owner's approval for this command: %s Codex cannot show an approval "
-                     "prompt, so it was blocked. Ask the owner in the chat; once they say yes, they run it "
-                     "themselves or tell you how to proceed." % (reason or "(no reason given)"))
-    if decision == "deny":
-        return block(reason or "bash-guard blocked this command.")
-    return block("bash-guard returned an unrecognised answer; command blocked." + BLOCK_TAIL)
-
-
 def patch_paths(patch, cwd):
     out = []
     for m in PATCH_FILE_RE.finditer(patch or ""):
@@ -273,8 +209,8 @@ def simple(event):
     return run
 
 
-HANDLERS = {"SessionStart": session_start, "PreToolUse": pre_tool, "PostToolUse": post_tool, "Stop": stop,
-            "PreCompact": simple("pre-compact"), "SessionEnd": simple("session-end")}
+HANDLERS = {"SessionStart": session_start, "PostToolUse": post_tool, "Stop": stop,
+            "PreCompact": simple("pre-compact")}
 
 
 def main():
@@ -283,14 +219,10 @@ def main():
         data = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
         if not isinstance(data, dict):
             raise TypeError("payload is not an object")
-    except Exception as e:  # noqa: BLE001
-        if event == "PreToolUse":
-            return block("bash-guard adapter could not read the Codex payload (%s); command blocked." % e + BLOCK_TAIL)
+    except Exception:  # noqa: BLE001
         return 0
     handler = HANDLERS.get(event)
-    if handler is None:
-        return block("codex-hook: unknown event %r; command blocked." % event + BLOCK_TAIL) if event == "PreToolUse" else 0
-    return handler(data)
+    return handler(data) if handler else 0
 
 
 if __name__ == "__main__":
@@ -301,11 +233,5 @@ if __name__ == "__main__":
             pass
         code = main()
     except BaseException:  # noqa: BLE001
-        is_pre = len(sys.argv) > 1 and sys.argv[1] == "PreToolUse"
-        if is_pre:
-            try:
-                sys.stderr.write("bash-guard adapter crashed; command blocked." + BLOCK_TAIL + "\n")
-            except Exception:  # noqa: BLE001
-                pass
-        code = 2 if is_pre else 0
+        code = 0
     sys.exit(code)

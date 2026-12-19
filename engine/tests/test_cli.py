@@ -86,18 +86,6 @@ class EncodingTests(CliBase):
         p = subprocess.run([sys.executable, str(LACK), "decisions", "x"], capture_output=True, env=self.env(PYTHONIOENCODING="cp1254"))
         self.assertEqual(p.returncode, 0)
 
-    def test_guard_reads_raw_utf8_bytes_under_a_legacy_code_page(self):
-        for cmd in ("git commit -m \"fix “q”\"", "echo \"%s back\"" % ARROW):
-            data = json.dumps({"tool_input": {"command": cmd}, "cwd": "/tmp"}, ensure_ascii=False).encode("utf-8")
-            p = subprocess.run([sys.executable, str(GUARD)], input=data, capture_output=True,
-                               env=self.env(PYTHONIOENCODING="cp1254"))
-            self.assertEqual(p.returncode, 0, (cmd, p.stderr))
-            self.assertEqual(p.stdout, b"")
-
-    def test_guard_with_invalid_utf8_still_decides(self):
-        data = b'{"tool_input":{"command":"echo \xff\xfe hi"},"cwd":"/tmp"}'
-        p = subprocess.run([sys.executable, str(GUARD)], input=data, capture_output=True, env=self.env())
-        self.assertEqual(p.returncode, 0, p.stderr)
 
 
 class LauncherExitStatusTests(CliBase):

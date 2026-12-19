@@ -17,7 +17,6 @@ A starter set. Edit freely: every line here is loaded into every session, so kee
 - Own every reversible decision (naming, copy, small bug fixes, defaults). Do it, then say in one line what you chose and how to revert. Never end with "want me to...?" for anything that context, memory or code can answer.
 - Ask only for: irreversible actions (deletions, bulk data), spending money or making external commitments, changes that could break working behaviour, and taste-based visual direction.
 - {owner}'s explicit instruction in the moment overrides older notes and rejections: update or remove the stale line.
-- If the bash guard blocks or asks about a command, never bypass it (wrapper script, another tool). Stop and ask.
 
 ## Verifying and finishing
 - Verify yourself; do not hand verification to {owner} as homework.

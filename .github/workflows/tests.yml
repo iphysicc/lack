@@ -1,4 +1,4 @@
-# Engine and guard tests on Linux and on Windows under Git Bash.
+# Engine tests on Linux and on Windows under Git Bash.
 name: tests
 on:
   push:
@@ -28,8 +28,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0     # the guard test loads an old guard from history (the incident baseline)
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -37,14 +35,10 @@ jobs:
         run: |
           python --version
           git --version
-          command -v timeout && timeout --version | head -1
       - name: Engine tests
         env:
           LACK_REQUIRE_SYMLINKS: "1"
         run: python -m unittest discover -s engine/tests -t engine
-      - name: Guard tests
-        if: always()
-        run: python engine/guard/bash-guard-test.py
       - name: CLI smoke
         if: always()
         run: |

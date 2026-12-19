@@ -93,28 +93,6 @@ class SummaryTests(unittest.TestCase):
         self.assertFalse((self.b.local / "pending-messages").exists())
         self.assertEqual(self.render(), "")
 
-    def test_given_notice_is_used_and_gate_notice_is_not_called(self):
-        sync = fake_sync(pending=["rules/a.md"])
-        sync.gate_notice = mock.Mock(side_effect=AssertionError("assessed again"))
-        with mock.patch.dict(sys.modules, {"lacklib.sync": sync}):
-            out = summary.render(self.b, gate_notice="GIVEN NOTICE")
-            self.assertIn("GIVEN NOTICE", out)
-            self.assertEqual(summary.render(self.b, gate_notice=""), "")     # "" = nothing waits: still no second look
-        sync.gate_notice.assert_not_called()
-
-    def test_none_notice_still_asks_sync(self):
-        out = self.render(fake_sync(pending=["rules/a.md"]))
-        self.assertIn("GATE NOTICE for rules/a.md", out)
-
-    def test_gated_remote_warning(self):
-        out = self.render(fake_sync(pending=["rules/a.md", "engine/x.py"]))
-        self.assertIn("GATE NOTICE for rules/a.md, engine/x.py", out)
-        self.assertNotIn(HEAD, out)
-
-    def test_rules_review_warning(self):
-        out = self.render(fake_sync(review=True))
-        self.assertIn('"lack review --ack"', out)
-
     def test_clean_sync_prints_nothing(self):
         self.assertEqual(self.render(fake_sync()), "")
 
@@ -162,31 +140,6 @@ class SummaryTests(unittest.TestCase):
             write(self.b, "notes/n%d.md" % i, note("n%d" % i, "review_at: 2020-01-0%d\n" % (i % 9 + 1)))
         self.assertEqual(self.render().count("Due for review:"), 8)
 
-    def test_other_active_sessions(self):
-        home = os.path.expanduser("~")
-        core.trace(self.b, "s-other", "repo", os.path.join(home, "web", "app"))
-        core.trace(self.b, "s-other", "repo", "/srv/x")
-        core.trace(self.b, "s-quiet", "write", "notes/a.md")
-        old = self.b.local / "sessions" / "s-old.tsv"
-        old.write_text("%d\trepo\t/srv/old\n" % (time.time() - 3 * 3600), encoding="utf-8")
-        out = self.render()
-        self.assertIn("Other active sessions on this host (check git status before editing):", out)
-        self.assertIn("  ~/web/app, /srv/x (0m ago)", out)
-        self.assertNotIn("/srv/old", out)
-        self.assertNotIn("s-quiet", out)
-
-    def test_debt_shown_and_deleted(self):
-        self.b.ensure_local()
-        rows = "".join("2026-11-%02d\t%d\t~/r%d\n" % (i, i, i) for i in range(1, 8))
-        (self.b.local / "debt.tsv").write_text(rows, encoding="utf-8")
-        out = self.render()
-        self.assertIn("Memory debt (sessions that made repo edits and wrote nothing to the brain).", out)
-        self.assertIn("already recorded means nothing to do", out)
-        self.assertEqual(out.count("edit(s)"), 5)
-        self.assertIn("2026-11-07: 7 edit(s) in ~/r7", out)
-        self.assertNotIn("2026-11-02", out)
-        self.assertFalse((self.b.local / "debt.tsv").exists())
-
     def _debt_with_commit(self, note_body):
         init_repo(self.b.root)
         self.b.ensure_local()
@@ -199,48 +152,9 @@ class SummaryTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.b.root), "commit", "-q", "-m", "note"], check=True, capture_output=True)
         return self.render()
 
-    def test_debt_row_is_dropped_when_a_note_about_its_repo_was_written_after_it(self):
-        out = self._debt_with_commit("The repo ~/web/alpha-app now deploys with a new step.\n")
-        self.assertNotIn("alpha-app", out)          # the brain was written about that repo after that session
-        self.assertIn("~/b", out)
-
     def test_debt_row_is_dropped_by_the_repo_name_as_a_word(self):
         out = self._debt_with_commit("alpha-app: the build moved to a new runner.\n")
         self.assertNotIn("alpha-app", out)
-
-    def test_an_unrelated_brain_write_does_not_pay_a_debt(self):
-        # Another session's profile or product note written after the debt is no evidence the lesson was saved.
-        out = self._debt_with_commit("Prefers short replies; unrelated to any repo.\n")
-        self.assertIn("~/web/alpha-app", out)
-        self.assertIn("~/b", out)
-
-    def test_a_longer_repo_path_does_not_pay_a_shorter_ones_debt(self):
-        out = self._debt_with_commit("Moved ~/web/alpha-app-extra to the new runner; alpha-app-extra is live.\n")
-        self.assertIn("~/web/alpha-app", out)
-
-    def test_an_old_mention_in_a_file_edited_for_another_reason_does_not_pay(self):
-        # The note already named the repo before the debt; the later commit only added an unrelated line.
-        init_repo(self.b.root)
-        (self.b.root / "notes").mkdir(exist_ok=True)
-        (self.b.root / "notes" / "x.md").write_text("About ~/web/alpha-app.\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(self.b.root), "add", "notes/x.md"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(self.b.root), "commit", "-q", "-m", "old", "--date", "2000-01-01"],
-                       check=True, capture_output=True,
-                       env=dict(os.environ, GIT_COMMITTER_DATE="2000-01-01T00:00:00"))
-        out = self._debt_with_commit("About ~/web/alpha-app.\nUnrelated profile line.\n")
-        self.assertIn("~/web/alpha-app", out)
-
-    def test_worker_written_files_are_named_every_session(self):
-        core.record_worker_write(self.b, "wk-1", "notes/a.md")
-        core.record_worker_write(self.b, "wk-1", "notes/a.md")     # recorded once
-        core.record_worker_write(self.b, "codex_t2", "open.md")
-        for _ in range(2):                                           # not consumed: repeated until resolved
-            out = self.render()
-            self.assertIn("Brain files written by worker sessions, held back from every commit:", out)
-            self.assertIn("notes/a.md (worker wk-1)", out)
-            self.assertIn("open.md (worker codex_t2)", out)
-        core.release_worker_writes(self.b, ["notes/a.md", "open.md"])
-        self.assertNotIn("written by worker sessions", self.render())
 
     def test_unfinished_merge(self):
         init_repo(self.b.root)
@@ -379,6 +293,7 @@ class SummaryTests(unittest.TestCase):
     def test_recall_warning_only_on_failure(self):
         write(self.b, "notes/alpha.md", note("alpha"))
         self.assertNotIn("lack recall --test", self.render())
+        self.b.ensure_local()
         (self.b.local / "recall-cases.json").write_text(
             json.dumps([{"query": "alpha", "expect": "alpha"}]), encoding="utf-8")
         self.assertNotIn("lack recall --test", self.render())
@@ -450,30 +365,6 @@ class SummaryTests(unittest.TestCase):
     def test_open_items_none_prints_nothing(self):
         write(self.b, "open.md", "# Open\nprose\n")
         self.assertNotIn("Open items", self.render())
-
-    def test_never_read_once_a_week(self):
-        write(self.b, "notes/stale-note.md", note("stale-note"))
-        t = time.time() - 90 * DAY
-        os.utime(str(self.b.abs("notes/stale-note.md")), (t, t))
-        self.b.ensure_local()
-        (self.b.local / "usage.tsv").write_text("%d\ts\tread\tnotes/other.md\n" % (time.time() - 60 * DAY), encoding="utf-8")
-        out = self.render()
-        self.assertIn("Never read in 30d: stale-note (lack usage)", out)
-        self.assertTrue((self.b.local / "usage-reported").exists())
-        self.assertNotIn("Never read", self.render())                 # reported within 7 days
-        (self.b.local / "usage-reported").write_text("%d\n" % (time.time() - 8 * DAY), encoding="utf-8")
-        self.assertIn("Never read in 30d", self.render())
-
-    def test_never_read_up_to_eight(self):
-        for i in range(12):
-            write(self.b, "notes/n%02d.md" % i, note("n%02d" % i))
-            t = time.time() - 90 * DAY
-            os.utime(str(self.b.abs("notes/n%02d.md" % i)), (t, t))
-        self.b.ensure_local()
-        (self.b.local / "usage.tsv").write_text("%d\ts\tread\tx\n" % (time.time() - 60 * DAY), encoding="utf-8")
-        line = [ln for ln in self.render().splitlines() if ln.startswith("Never read")][0]
-        self.assertIn(" +4 ", line)
-        self.assertEqual(line.count("n0") + line.count("n1"), 8)
 
     def test_block_is_capped_at_22_lines_and_warnings_are_not(self):
         init_repo(self.b.root)

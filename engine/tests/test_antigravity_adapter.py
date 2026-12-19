@@ -42,7 +42,6 @@ class Base(unittest.TestCase):
         git(self.root, "config", "user.name", "t")
         git(self.root, "config", "user.email", "t@t")
         (self.root / ".gitignore").write_text(".local/\nMEMORY.md\n", encoding="utf-8")
-        self.guard = self.root / "engine" / "guard" / "bash-guard.py"
 
     def env(self, **extra):
         e = {k: v for k, v in os.environ.items() if k not in ("LACK_HOME", "HOME", "USERPROFILE", "TMPDIR")}
@@ -138,135 +137,6 @@ class SmallSyncBudget(Base):
         self.assertTrue(all("budget" not in x for x in self.payloads(spy)))
 
 
-class PreToolUse(Base):
-    def decide(self, cmd, **kw):
-        payload = {"conversationId": "c1", "toolCall": {"name": "run_command", "args": {"CommandLine": cmd, "Cwd": str(self.tmp)}}}
-        return self.run_hook("pre-tool-use.py", payload, **kw)
-
-    def test_allowed(self):
-        self.assertEqual(self.decide("ls -la"), {"decision": "allow"})
-
-    def test_blocked(self):
-        out = self.decide("lack-guard-probe")
-        self.assertEqual(out["decision"], "deny")
-        self.assertTrue(out["reason"])
-
-    def test_ask_becomes_deny(self):
-        # force_ask does not stop a command under `agy -p` with the Turbo preset, so an owner gate would run
-        # unapproved; every ask is denied and the owner runs the command himself.
-        for cmd in ("git push --force origin main", "lack approve remote abc1234", "lack update --apply abc1234"):
-            out = self.decide(cmd)
-            self.assertEqual(out["decision"], "deny", cmd)
-            self.assertIn("ask the owner to run it himself", out["reason"])
-            self.assertNotIn("force_ask", json.dumps(out))
-
-    def test_npm_publish_is_deny(self):
-        out = self.decide("npm publish")
-        self.assertEqual(out["decision"], "deny")
-        self.assertIn("npm registry:", out["reason"])
-
-    def test_missing_command_key_denies(self):
-        out = self.run_hook("pre-tool-use.py", {"toolCall": {"name": "run_command", "args": {}}})
-        self.assertEqual(out["decision"], "deny")
-        self.assertIn("CommandLine", out["reason"])
-        self.assertEqual(self.run_hook("pre-tool-use.py", {})["decision"], "deny")
-        self.assertEqual(self.run_hook("pre-tool-use.py", {"toolCall": {"args": {"CommandLine": None}}})["decision"], "deny")
-        self.assertEqual(self.run_hook("pre-tool-use.py", {"toolCall": {"args": {"CommandLine": 5}}})["decision"], "deny")
-
-    def test_blank_command_denies(self):
-        self.assertEqual(self.decide("   ")["decision"], "deny")
-
-    def test_bad_input_denies(self):
-        self.assertEqual(self.run_hook("pre-tool-use.py", None, raw="not json")["decision"], "deny")
-        self.assertEqual(self.run_hook("pre-tool-use.py", None, raw="")["decision"], "deny")
-        self.assertEqual(self.run_hook("pre-tool-use.py", None, raw="[1]")["decision"], "deny")
-
-    def test_truncated_guard_denies(self):
-        lines = self.guard.read_text(encoding="utf-8").splitlines()
-        self.guard.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")       # sentinel cut off
-        out = self.decide("ls")
-        self.assertEqual(out["decision"], "deny")
-        self.assertIn("missing or incomplete", out["reason"])
-        self.guard.write_text("\n".join(lines[:200]) + "\n", encoding="utf-8")      # cut mid-file
-        self.assertEqual(self.decide("ls")["decision"], "deny")
-
-    def test_trailing_blank_line_after_sentinel_denies(self):
-        self.guard.write_text(self.guard.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-        self.assertEqual(self.decide("ls")["decision"], "deny")
-
-    def test_missing_guard_denies_but_recovery_clone_passes(self):
-        self.guard.unlink()
-        plugin = self.tmp / "plugin"
-        shutil.copytree(str(HOOKS), str(plugin / "hooks"))
-        hook = plugin / "hooks" / "pre-tool-use.py"
-
-        def decide(cmd):
-            payload = {"conversationId": "c1", "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
-            return self.run_hook("pre-tool-use.py", payload, script_path=hook)
-
-        clone = "git clone https://github.com/example/my-brain ~/lack"
-        self.assertEqual(decide("ls")["decision"], "deny")
-        self.assertEqual(decide(clone)["decision"], "deny")              # no recovery-url: nothing passes
-        (plugin / "recovery-url").write_text("https://github.com/example/my-brain.git\n", encoding="utf-8")
-        self.assertEqual(decide(clone), {"decision": "allow"})
-        self.assertEqual(decide("git clone https://github.com/example/my-brain.git $HOME/lack"), {"decision": "allow"})
-        self.assertEqual(decide(clone + "; rm -rf ~")["decision"], "deny")
-        self.assertEqual(decide("git clone https://github.com/someone/other ~/lack")["decision"], "deny")
-        self.assertEqual(decide("git clone https://github.com/example/my-brainX ~/lack")["decision"], "deny")
-        (plugin / "recovery-url").write_text("https://evil.example/x/y\n", encoding="utf-8")
-        self.assertEqual(decide(clone)["decision"], "deny")
-
-    def stub(self, body):
-        self.guard.write_text("import sys\n%s\n# bash-guard: end of file\n" % body, encoding="utf-8")
-
-    def test_guard_crash_and_odd_output_deny(self):
-        self.stub("sys.stderr.write('boom'); sys.exit(1)")
-        out = self.decide("ls")
-        self.assertEqual(out["decision"], "deny")
-        self.assertIn("boom", out["reason"])
-        self.stub("print('not json')")
-        self.assertEqual(self.decide("ls")["decision"], "deny")
-        self.stub("print('[1]')")
-        self.assertEqual(self.decide("ls")["decision"], "deny")
-        self.stub("print('{\"hookSpecificOutput\": {\"permissionDecision\": \"allow\"}}')")
-        self.assertEqual(self.decide("ls")["decision"], "deny")
-        self.stub("print('{}')")
-        self.assertEqual(self.decide("ls")["decision"], "deny")
-
-    def test_guard_timeout_denies(self):
-        self.stub("import time; time.sleep(30)")
-        out = self.decide("ls")
-        self.assertEqual(out["decision"], "deny")
-        self.assertIn("timed out", out["reason"])
-
-    def test_clean_stub_allows(self):
-        self.stub("sys.exit(0)")
-        self.assertEqual(self.decide("anything"), {"decision": "allow"})
-
-    def test_cwd_falls_back_to_payload_cwd(self):
-        self.stub("import json; d = json.load(sys.stdin); sys.exit(0 if d['cwd'] == '/somewhere' and d['tool_input']['command'] == 'x' else 2)")
-        payload = {"cwd": "/somewhere", "toolCall": {"args": {"CommandLine": "x"}}}
-        self.assertEqual(self.run_hook("pre-tool-use.py", payload), {"decision": "allow"})
-
-    def test_brain_root_from_own_location_through_symlink(self):
-        if not hasattr(os, "symlink"):
-            self.skipTest("no symlinks")
-        dest = self.root / "engine" / "adapters"
-        dest.mkdir()
-        shutil.copytree(str(ADAPTER), str(dest / "antigravity"), ignore=shutil.ignore_patterns("__pycache__"))
-        link = self.tmp / "plugins-lack"
-        try:
-            os.symlink(str(dest / "antigravity"), str(link))
-        except OSError:
-            self.skipTest("cannot symlink")
-        self.stub("sys.stderr.write('this brain'); sys.exit(2)")
-        env = {k: v for k, v in self.env().items() if k != "LACK_HOME"}
-        payload = {"toolCall": {"args": {"CommandLine": "ls"}}}
-        out = self.run_hook(None, payload, env=env, script_path=link / "hooks" / "pre-tool-use.py")
-        self.assertEqual(out["decision"], "deny")
-        self.assertEqual(out["reason"], "this brain")
-
-
 class PostToolAndPreInvocation(Base):
     def post(self, name, args, conv="c1"):
         return self.run_hook("post-tool-use.py", {"conversationId": conv, "toolCall": {"name": name, "args": args}})
@@ -296,11 +166,32 @@ class PostToolAndPreInvocation(Base):
         self.post("run_command", {"CommandLine": "touch %s/notes/x.md" % self.root, "Cwd": str(self.root)})
         self.assertIn("notes/bad.md", self.alerts("c1"))
 
-    def test_read_tool_is_logged(self):
+    def test_reading_a_note_shows_its_decisions_once(self):
         p = self.write("notes/gamma.md", note_text("gamma"))
+        self.write("decisions/2026-11-30-gamma-pick.md",
+                   "---\nname: 2026-11-30-gamma-pick\ndescription: Gamma uses the blue pipeline\nmetadata:\n"
+                   "  type: project\n  status: active\n  area: gamma\n  source: owner\n---\nwhy\n")
         self.post("view_file", {"Path": str(p)})
-        files = list((self.root / ".local").glob("usage*"))
-        self.assertTrue(any("notes/gamma.md" in f.read_text(encoding="utf-8") for f in files if f.is_file()), files)
+        self.assertIn("Gamma uses the blue pipeline", self.alerts("c1"))
+        self.run_hook("pre-invocation.py", {"conversationId": "c1"})
+        self.post("view_file", {"Path": str(p)})
+        self.assertNotIn("Gamma uses the blue pipeline", self.alerts("c1"))
+
+    def test_brain_root_from_own_location_through_symlink(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("no symlinks")
+        dest = self.root / "engine" / "adapters"
+        dest.mkdir()
+        shutil.copytree(str(ADAPTER), str(dest / "antigravity"), ignore=shutil.ignore_patterns("__pycache__"))
+        link = self.tmp / "plugins-lack"
+        try:
+            os.symlink(str(dest / "antigravity"), str(link))
+        except OSError:
+            self.skipTest("cannot symlink")
+        self.write("notes/alpha.md", note_text("alpha", "alpha through the link"))
+        env = {k: v for k, v in self.env().items() if k != "LACK_HOME"}
+        out = self.run_hook(None, {"conversationId": "c1"}, env=env, script_path=link / "hooks" / "session-start.py")
+        self.assertIn("alpha through the link", self.injected(out))
 
     def test_read_tool_constant_is_in_hooks_json(self):
         spec = json.loads((ADAPTER / "hooks.json").read_text(encoding="utf-8"))["lack"]
@@ -309,9 +200,7 @@ class PostToolAndPreInvocation(Base):
         self.assertIn("read_file", matcher)
         self.assertIn("view_file", matcher)
         self.assertIn('READ_TOOLS = ("read_file", "view_file")', src)
-        self.assertEqual(spec["PreToolUse"][0]["matcher"], "run_command")
-        for ev in ("SessionStart", "PostToolUse", "PreInvocation", "Stop", "PreToolUse"):
-            self.assertIn(ev, spec)
+        self.assertEqual(sorted(spec), ["PostToolUse", "PreInvocation", "SessionStart", "Stop"])
         json.loads((ADAPTER / "plugin.json").read_text(encoding="utf-8"))
 
     def test_unknown_tool_empty_and_garbage_input(self):

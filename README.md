@@ -1,35 +1,34 @@
 # Lack
 
-A long-term memory and rulebook for your coding agents, kept as plain Markdown in your own private git repo. It's built for Claude Code; Google Antigravity and OpenAI Codex CLI work through adapters. Every agent session starts with your rules and an index of everything it has learned. The agent then writes new decisions, gotchas and project state back as it works. A small engine (Python standard library plus git) lints every write, keeps the index current and syncs the brain between your machines.
+A long-term memory and rulebook for your coding agents, kept as plain Markdown in your own private git repo. It's built for Claude Code; Google Antigravity and OpenAI Codex CLI work through adapters. Every agent session starts with your rules and an index of everything it has learned. The agent then writes new decisions, gotchas and project state back as it works. A small engine (Python standard library plus git) lints every write, keeps the index current and syncs the brain between your machines. It is a memory, not a process: it does not gate commands, assign workflows or police your agent.
 
 The folder is also an Obsidian vault, so you can read it like a wiki.
 
 ## What it does that a CLAUDE.md file doesn't
 
 - **Decisions don't come back.** Every decision lives in its own file, active or rejected. When an agent opens a topic's note, it sees that topic's decisions, so an idea you rejected last month isn't pitched again.
-- **Sync is gated.** Notes merge between machines on their own. Changes to rules, skills or the engine wait until you approve that exact commit (`lack approve remote <sha>`), so a compromised remote or a confused agent on another machine can't quietly rewrite your agent's instructions. Symlinks, submodules, harness config files (`.claude/`, `CLAUDE.md`, `.mcp.json`) and `.local/` never merge.
-- **Bash guard, fail-closed.** A PreToolUse hook asks before irreversible commands: `npm publish`, `git push --force`, `git reset --hard`, recursive `rm` in your project roots, destructive SQL, Docker volume removal and similar. If the guard can't run (file missing, file cut off, no Python), every command is blocked. The only exception is re-cloning your brain. An optional shared-server mode also blocks `pkill`/`killall`, test runners with no worker limit, and heavy jobs when RAM is low.
+- **Plain git sync.** When a session ends, every changed brain file is committed, `origin/main` is merged and the result is pushed. A conflict aborts the merge and names the files. A file with a secret-looking line, a conflict marker or invisible characters is never committed until it is cleaned.
 - **Writes are linted.** Frontmatter, dead `[[links]]`, stale `verified` dates, undated open items, secret-looking lines and invisible characters are all reported to the agent right after it writes.
-- **The brain watches itself.** `lack corrections` finds moments in past sessions where you corrected the agent, as candidate rules. `lack usage` shows notes nobody reads. `lack skilltest` runs real sessions to check that a skill loads for the prompts it should. The `lack-sweep` skill ties these into a monthly health check.
+- **Corrections become rules.** `lack corrections` finds moments in past sessions where you corrected the agent, as candidate rules.
 
 ## Layout
 
-| Path | What | Sync |
+| Path | What | Git |
 |---|---|---|
-| `rules/` | Rules loaded into every session (`lack init` writes a starter set) | gated |
-| `skills/<name>/SKILL.md` | Procedures, loaded on demand | gated |
-| `engine/` | The `lack` CLI, hooks, bash guard, tests | gated |
-| `notes/` | Current state, one note per project or topic | free |
-| `decisions/` | One decision or rejected idea per file | free |
-| `me/` | You: profile, preferences, taste | free |
-| `machines/<host>/` | Notes that belong to one machine | free |
-| `open.md` | Items waiting on you, `- YYYY-MM-DD [@host] text` (the optional `@host` shows it on that machine only) | free |
+| `rules/` | Rules loaded into every session (`lack init` writes a starter set) | synced |
+| `skills/<name>/SKILL.md` | Procedures, loaded on demand | synced |
+| `engine/` | The `lack` CLI, hooks, adapters, tests | synced |
+| `notes/` | Current state, one note per project or topic | synced |
+| `decisions/` | One decision or rejected idea per file | synced |
+| `me/` | You: profile, preferences, taste | synced |
+| `machines/<host>/` | Notes that belong to one machine | synced |
+| `open.md` | Items waiting on you, `- YYYY-MM-DD [@host] text` (the optional `@host` shows it on that machine only) | synced |
 | `MEMORY.md` | Generated index | not tracked |
 | `.local/` | Machine state and config | not tracked |
 
 ## Install
 
-Needs git, Python 3.8+ and `timeout` (GNU coreutils). CI runs Linux (Python 3.10, 3.13) and Windows under Git Bash (3.12). macOS should work with `brew install coreutils` but is not tested yet.
+Needs git and Python 3.8+. CI runs Linux (Python 3.10, 3.13) and Windows under Git Bash (3.12, 3.14). macOS should work but is not tested yet.
 
 > **Your brain must be a private repository.** The engine commits and pushes your notes on its own. A GitHub fork of this repo is always public, so do not fork it. `lack init` refuses to run against a public origin.
 
@@ -48,8 +47,8 @@ Needs git, Python 3.8+ and `timeout` (GNU coreutils). CI runs Linux (Python 3.10
    sh ~/lack/engine/lack skills
    sh ~/lack/engine/lack setup --check
    ```
-   `setup --apply` backs up `~/.claude/settings.json` and `~/.claude/CLAUDE.md`, then merges in the hooks and the `@` imports for your rules. Every other setting is kept. Before writing anything it runs the guard on two probe commands and stops if the guard wouldn't work on this machine. When `~/.local/bin` or `~/bin` is already on your PATH, it also installs a small `lack` command there, so the commands the engine's messages name (`lack sync`, `lack approve remote <sha>`) run as written; an existing `lack` file it didn't write is left alone. `lack setup --revert` restores both files exactly and removes that command. `lack setup` on its own prints the fragment if you'd rather merge it by hand.
-4. Push what `init` committed: `sh ~/lack/engine/lack sync`. Start a new session. The guard is live if `lack-guard-probe` is blocked and `echo ok` passes.
+   `setup --apply` backs up `~/.claude/settings.json` and `~/.claude/CLAUDE.md`, then merges in the hooks and the `@` imports for your rules. Every other setting is kept, and hooks an older Lack engine wrote (the bash guard, the session-end hook) are removed. When `~/.local/bin` or `~/bin` is already on your PATH, it also installs a small `lack` command there, so the commands the engine's messages name (`lack sync`, `lack recall`) run as written; an existing `lack` file it didn't write is left alone. `lack setup --revert` restores both files exactly and removes that command. `lack setup` on its own prints the fragment if you'd rather merge it by hand.
+4. Push what `init` committed: `sh ~/lack/engine/lack sync`. Start a new session: it opens with a short summary and the index.
 
 On a second machine, clone the same private repo to `~/lack` and run steps 3 and 4. Skip `init`: your rules are already in the repo.
 
@@ -115,42 +114,39 @@ Invalid or missing examples and mismatched results produce a nonzero exit status
 | `check_paths`, `path_ignore` | Have `lack check` report `~/` paths in notes that no longer exist. |
 | `skills_target`, `skills_link_dir`, `skills_link_exclude`, `skills_links` | Where `lack skills` installs the brain's skills; `skills_links` is a list of `{"dir": ..., "exclude": [...]}`, one per extra harness (Codex). |
 
-Guard files, also in `.local/`:
-- `guard-protected`: roots where recursive `rm` asks first, one per line (`~` allowed, `#` comments). Without this file the defaults are `~/projects ~/code ~/src ~/dev ~/work ~/repos`. `~/lack` is always protected.
-- `guard-shared-server`: if this file exists (it can be empty), shared-server mode is on.
-
 ## Commands
 
-`sh ~/lack/engine/lack --help` lists them all: `init`, `update`, `check`, `index`, `sync`, `approve`, `review`, `recall`, `decisions`, `summary`, `usage`, `skills`, `setup`, `corrections`, `skilltest`, `hook`.
+`sh ~/lack/engine/lack --help` lists them all: `init`, `update`, `check`, `index`, `sync`, `recall`, `decisions`, `summary`, `skills`, `setup`, `corrections`, `hook`.
 
 ## Updating the engine
 
-Once a day, the session-start summary checks this repo for a newer engine. When there is one, the agent tells you. Nothing is applied on its own: the engine is what guards your machine, so a change to it waits for your yes.
+Once a day, the session-start summary checks this repo for a newer engine. When there is one, the agent tells you. Nothing is applied on its own: the engine runs as hooks on your machine, so a change to it waits for your yes.
 
 ```sh
-sh ~/lack/engine/lack update                 # what would change (engine/, skills/lack, skills/lack-sweep)
-sh ~/lack/engine/lack update --apply <sha>   # after you have seen the diff; the bash guard asks you first
+sh ~/lack/engine/lack update                 # what would change (engine/, skills/lack)
+sh ~/lack/engine/lack update --apply <sha>   # after you have seen the diff
 sh ~/lack/engine/lack update --skip <sha>    # stop mentioning this version
 ```
 
-Your rules, notes and other skills are never touched. After applying, run `lack setup --check` and `lack skills`. Your other machines will then ask you to approve the engine change, as with any gated change. To turn the daily check off, set `"upstream_check": false` in `.local/config.json`.
+Your rules, notes and other skills are never touched. After applying, run `lack setup --apply` and `lack skills`. Your other machines receive the new engine with their next sync; run `lack setup --apply` there too. To turn the daily check off, set `"upstream_check": false` in `.local/config.json`.
+
+**Coming from an engine with gates (before the slim engine):** apply the update on one machine with `lack update --apply <sha>`. Each other machine still runs the old engine, which holds the incoming engine change until you run `lack approve remote <sha>` there once; after that, run `lack setup --apply` (and the Codex `install.py`, if you use it) on that machine to drop the old guard hooks.
 
 ## Antigravity
 
-`engine/adapters/antigravity/` is a plugin that puts Antigravity behind the same guard and hooks. It's experimental; its README covers install steps and what hasn't been verified.
+`engine/adapters/antigravity/` is a plugin that gives Antigravity the same hooks: rules and index at start, lint after writes, sync at the end. It's experimental; its README covers install steps and what hasn't been verified.
 
 ## Codex
 
-`engine/adapters/codex/` puts Codex CLI behind the same guard and hooks, gives it your rules and index at session start, and links your skills into it. Run `python3 ~/lack/engine/adapters/codex/install.py` once (and again whenever the adapter's hooks change); its README covers what differs from Claude Code.
+`engine/adapters/codex/` gives Codex CLI the same hooks, your rules and index at session start, and links your skills into it. Run `python3 ~/lack/engine/adapters/codex/install.py` once (and again whenever the adapter's hooks change); its README covers what differs from Claude Code.
 
 ## Tests
 
 ```sh
 python3 -m unittest discover -s engine/tests -t engine
-python3 engine/guard/bash-guard-test.py
 ```
 
-CI runs both on Linux and on Windows under Git Bash.
+CI runs them on Linux and on Windows under Git Bash.
 
 ## License
 

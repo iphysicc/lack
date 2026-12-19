@@ -44,7 +44,6 @@ class InitTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / ".local" / "config.json").read_text())["english_only"], True)
         st = subprocess.run(["git", "-C", str(self.root), "status", "--porcelain"], capture_output=True, text=True)
         self.assertEqual(st.stdout.strip(), "")                       # init committed its own files
-        self.assertEqual(sync.rules_review_diff(self.brain), "")      # and the starter rules count as reviewed
         from lacklib import check
         self.assertEqual(check.check(self.brain), [])
 

@@ -1,9 +1,9 @@
 """lack update: bring engine updates from the public template into this brain, after the owner has seen them.
 
-Only `engine/` and the two brain skills (`skills/lack`, `skills/lack-sweep`) come from the template; rules,
-notes and every other skill are the owner's. Nothing is applied on its own: the session-start summary says
-when the template has a newer engine (checked at most once a day), `lack update` shows what would change,
-and `lack update --apply SHA` applies exactly that fetched commit (the bash guard asks the owner first).
+Only `engine/` and the brain skill `skills/lack` come from the template (`skills/lack-sweep` is listed so that its
+removal reaches older brains); rules, notes and every other skill are the owner's. Nothing is applied on its own:
+the session-start summary says when the template has a newer engine (checked at most once a day), `lack update`
+shows what would change, and `lack update --apply SHA` applies exactly that fetched commit.
 """
 from __future__ import annotations
 
@@ -162,8 +162,7 @@ def apply(brain: core.Brain, given: str) -> Tuple[int, str]:
         return 1, "commit failed: %s" % core.safe_text(err, 200, quote=False)
     kept = " Kept %d local-only file(s): %s." % (len(mine), ", ".join(p for _, p in mine[:5])) if mine else ""
     return 0, ("Applied %d files from upstream %s and committed.%s Next: lack setup --check (lack setup --apply if it "
-               "reports an outdated hook), lack skills, lack sync. Other machines will ask the owner to approve "
-               "this engine change." % (len(ch), sha[:12], kept))
+               "reports an outdated hook), lack skills, lack sync." % (len(ch), sha[:12], kept))
 
 
 def skip(brain: core.Brain, given: str) -> Tuple[int, str]:
