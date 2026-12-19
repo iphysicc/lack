@@ -150,6 +150,16 @@ class ApplyRevertTests(ApplyBase):
         self.apply(replace=[".claude/memory/"])
         self.assertEqual(len(self.load()["hooks"]["Notification"]), 1)
 
+    def test_a_users_own_session_end_hook_is_not_legacy(self):
+        self.settings.write_text(json.dumps({"hooks": {"SessionEnd": [{"hooks": [
+            {"type": "command", "command": "slack-notify hook session-end"}]}]}}), encoding="utf-8")
+        self.apply()
+        self.assertEqual(len(self.load()["hooks"]["SessionEnd"]), 1)
+        self.assertFalse(setup.legacy_hooks_left(self.brain, self.settings))
+        self.settings.write_text(json.dumps({"hooks": {"SessionEnd": [{"hooks": [
+            {"type": "command", "command": 'sh "$HOME/lack/engine/lack" hook session-end'}]}]}}), encoding="utf-8")
+        self.assertTrue(setup.legacy_hooks_left(self.brain, self.settings))
+
     def test_unrelated_settings_hooks_and_order_preserved(self):
         before = {
             "model": "x", "env": {"A": "\u00fc\u00e7"},

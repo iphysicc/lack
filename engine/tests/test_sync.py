@@ -114,6 +114,16 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(git(self.a.root, "status", "--porcelain").strip(), "")
         self.assertEqual(sorted(git(self.a.root, "ls-files", "notes").split()), ["notes/c.md"])
 
+    def test_a_rename_waits_whole_while_its_new_file_is_blocked(self):
+        self.write(self.a, "notes/a.md", note_text("a"))
+        sync.sync(self.a)
+        git(self.a.root, "mv", "notes/a.md", "notes/c.md")
+        with open(self.a.root / "notes" / "c.md", "a", encoding="utf-8") as f:
+            f.write(self.secret())
+        res = sync.sync(self.a)
+        self.assertIn("notes/c.md", res.blocked)
+        self.assertIn("notes/a.md", git(self.origin, "ls-tree", "-r", "--name-only", "main"))
+
     def test_a_pre_staged_secret_is_never_committed(self):
         self.write(self.a, "notes/s.md", note_text("s") + self.secret())
         git(self.a.root, "add", "notes/s.md")

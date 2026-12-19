@@ -83,6 +83,8 @@ def _commit(brain: core.Brain, res: SyncResult) -> None:
         return
     stage: List[str] = []
     for _xy, paths in status:
+        record: List[str] = []
+        held = False
         for rel in paths:
             if rel.split("/", 1)[0] in SKIP_TOP or rel == core.INDEX_FILE or rel in stage or rel in res.blocked:
                 continue
@@ -90,8 +92,11 @@ def _commit(brain: core.Brain, res: SyncResult) -> None:
                 continue
             if _blocking(brain, rel):
                 res.blocked.append(rel)
+                held = True
                 continue
-            stage.append(rel)
+            record.append(rel)
+        if not held:                     # both halves of a rename wait while either one is blocked
+            stage.extend(record)
     for rel in res.blocked:
         res.messages.append("not committed: %s: it has a secret-like line, a conflict marker or hidden characters "
                             "(lack check %s shows where)." % (_clean(rel, 200), _clean(rel, 200)))
@@ -150,7 +155,7 @@ def _remote(brain: core.Brain, res: SyncResult, quick: bool, deadline: float) ->
     rc, _, err = brain.git(*NET_OPTS, "fetch", "-q", "origin", "+refs/heads/%s:%s" % (BRANCH, REMOTE_REF),
                            timeout=NET_TIMEOUT)
     if rc != 0:
-        if _remote_has_no_main(brain):
+        if time.time() <= deadline and _remote_has_no_main(brain):
             _push(brain, res, deadline)                 # a new, empty private repo: the first push creates main
         elif not quick:
             res.messages.append("lack sync: fetch failed (offline?): %s" % _clean(err.strip(), 160))
@@ -165,7 +170,7 @@ def _remote(brain: core.Brain, res: SyncResult, quick: bool, deadline: float) ->
             if not quick:
                 res.messages.append("lack sync: out of time before merging origin/main; run lack sync again.")
             return
-        rc, out, err = brain.git(*MERGE_OPTS, "merge", "--no-edit", "-q", REMOTE_REF, timeout=min(30.0, left))
+        rc, out, err = brain.git(*MERGE_OPTS, "merge", "--no-edit", "-q", REMOTE_REF, timeout=30)
         if rc != 0:
             _, conflicts, _ = brain.git("diff", "--name-only", "--diff-filter=U", timeout=10)
             brain.git("merge", "--abort", timeout=30)

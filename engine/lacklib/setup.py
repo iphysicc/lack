@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import time
@@ -33,8 +34,10 @@ def hook_command(brain: core.Brain, event: str) -> str:
     return "sh %s/engine/lack hook %s" % (_tilde(brain.root), event)
 
 
-LEGACY_GUARD = "/engine/guard/bash-guard.py"
-LEGACY_EVENTS = ("PreToolUse", "SessionEnd")        # events an older engine wired and this one does not     # the bash guard an older engine wired into PreToolUse
+LEGACY_GUARD = "/engine/guard/bash-guard.py"       # the bash guard an older engine wired into PreToolUse
+LEGACY_EVENTS = ("PreToolUse", "SessionEnd")        # events an older engine wired and this one does not
+# The session-end hook an older engine wrote: `... /engine/lack hook session-end` (path quoted or not).
+LEGACY_SESSION_END = re.compile(r"/engine/lack[\"']?\s+hook\s+session-end\s*$")
 
 
 def _dq(s: str) -> str:
@@ -49,7 +52,7 @@ def _legacy_lack_hook(brain: core.Brain, h) -> bool:
     if not (isinstance(h, dict) and isinstance(h.get("command"), str)):
         return False
     c = h["command"].replace("\\", "/")
-    return LEGACY_GUARD in c or (" hook session-end" in c and "lack" in c)
+    return LEGACY_GUARD in c or bool(LEGACY_SESSION_END.search(c))
 
 
 def legacy_hooks_left(brain: core.Brain, settings_path: Optional[Path] = None) -> bool:
