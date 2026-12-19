@@ -42,7 +42,10 @@ def command(event):
 def wanted_hooks():
     out = {}
     for event, matcher, timeout in EVENTS:
-        group = {"hooks": [{"type": "command", "command": command(event), "timeout": timeout}]}
+        handler = {"type": "command", "command": command(event), "timeout": timeout}
+        if event == "SessionStart":
+            handler["additionalContextLimit"] = 4096  # Tokens for the rules, summary and index together.
+        group = {"hooks": [handler]}
         if matcher:
             group = dict({"matcher": matcher}, **group)
         out[event] = group

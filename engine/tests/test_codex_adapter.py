@@ -89,6 +89,20 @@ class SessionStart(Base):
         self.assertLess(out.index("IMPORTED-RULE-TEXT"), out.index("## Lack session start"))
         self.assertLess(out.index("## Lack session start"), out.index("## MEMORY.md"))
 
+    def test_long_startup_keeps_the_import_tail_alerts_and_global_decisions(self):
+        imported = ("A shared rule in the imported file.\n" * 230) + "LAST-IMPORTED-RULE\n"
+        (self.home / "imported.md").write_text(imported, encoding="utf-8")
+        self.write("open.md", "# Open items\n\n- 2026-12-01 Check the startup alert.\n")
+        self.write("decisions/2026-12-01-global-example.md",
+                   "---\nname: 2026-12-01-global-example\ndescription: A global decision\n"
+                   "metadata:\n  type: project\n  area: global\n  status: active\n  source: owner\n---\nwhy\n")
+        code, out, _ = self.hook("SessionStart", self.payload(source="startup"))
+        self.assertEqual(code, 0)
+        self.assertIn(imported.strip(), out)
+        self.assertIn("Check the startup alert", out)
+        self.assertIn("A global decision", out)
+        self.assertNotIn("Compact startup", out)
+
     def test_engine_missing_and_garbage_never_break(self):
         code, out, _ = self.hook("SessionStart", self.payload(), env=self.env(LACK_HOME=str(self.tmp / "none")))
         self.assertEqual(code, 0)
@@ -184,6 +198,11 @@ class Stop(Base):
 class Install(unittest.TestCase):
     def setUp(self):
         self.inst = load("codex_install3", ADAPTER / "install.py")
+
+    def test_startup_has_a_native_context_budget(self):
+        hooks = self.inst.wanted_hooks()
+        self.assertEqual(hooks["SessionStart"]["hooks"][0]["additionalContextLimit"], 4096)
+        self.assertNotIn("additionalContextLimit", hooks["PostToolUse"]["hooks"][0])
 
     def test_merge_keeps_foreign_hooks_and_replaces_ours(self):
         foreign = {"hooks": [{"type": "command", "command": "echo mine"}]}

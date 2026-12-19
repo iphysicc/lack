@@ -8,7 +8,6 @@ from unittest import mock
 
 from lacklib import core, check, corrections, recall
 from tests.test_hooks import Base, note_text
-from tests.test_codex_adapter import load, HOOK
 
 
 def var(value):
@@ -73,16 +72,6 @@ class Recall(Base):
         findings = check.check(self.brain)
         self.assertEqual([f.rel for f in findings if f.code == "stale"], ["notes/alpha.md"])
         self.assertIn("review-days", [f.code for f in findings])
-
-    def test_compact_byte_budget(self):
-        mod = load("codex_compact", HOOK)
-        parts = ["## ~/.claude/CLAUDE.md\n\nImportant\n" + "x\n" * 8000,
-                 "## Lack session start\n\nalert\n" + "z" * 5000,
-                 "## MEMORY.md (Lack index)\n\n- [alpha](notes/alpha.md)\n" + "x" * 9000]
-        out = mod.compact_start(parts)
-        for word in ("Important", "alert", "alpha", "Compact startup", "lack summary"):
-            self.assertIn(word, out)
-        self.assertLessEqual(len(out.encode()), 7200)
 
     def test_cd_reads(self):
         from lacklib import shell_reads as mod

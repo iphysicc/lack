@@ -11,10 +11,13 @@ this directory belongs to (`engine/lack hook <event> --normalized`).
 | Stop | Sync: commit and push the brain. |
 | PreCompact | As in Claude Code. |
 
-When startup exceeds 7200 UTF-8 bytes the adapter emits a bounded overview and explicit instructions to
-read the full rules, index and summary. Small sessions keep the full text. The shell read detector handles
-literal directory changes, quoted paths and simple brace lists like `notes/{one,two}.md`. For other expansions, pipelines with subshells or scripts, explicitly
-run `lack decisions AREA`.
+The installer sets Codex's `additionalContextLimit` for SessionStart to 4096 tokens. Codex displays a preview
+and a path to the full output when it exceeds that limit. The adapter sends the complete rules and index after
+the engine runs so they reflect any changes from startup sync.
+
+The shell read detector handles literal directory changes, quoted paths and simple brace lists like
+`notes/{one,two}.md`. For other expansions, pipelines with subshells or scripts, explicitly run
+`lack decisions AREA`.
 
 Sessions are named `codex_<session_id>`.
 
@@ -30,10 +33,10 @@ records hook trust in `$CODEX_HOME/config.toml`, adds `$CODEX_HOME/skills` to `s
 `.local/config.json` and runs `lack skills`. Restart running Codex processes (the TUI, `codex app-server`,
 `codex remote-control`) to load the hooks.
 
-**Trust:** Codex runs a hook only while the hash of its definition (command, matcher, timeout) is stored under
+**Trust:** Codex runs a hook only while the hash of its definition is stored under
 `[hooks.state]`. Untrusted hooks are skipped without a warning. Editing the script does not
-change the hash; editing a hook in `hooks.json` does, so run `install.py` again after an engine update that
-changes `EVENTS` or `command()`. `bridge-rules.md` tells the agent what to do when the session-start block is missing.
+change the hash. Run `install.py` again when `install.py --check` reports a changed hook definition.
+`bridge-rules.md` tells the agent what to do when the session-start block is missing.
 
 ## Differences from Claude Code
 

@@ -110,46 +110,23 @@ def expand_imports(text, source_path, seen=None, depth=0):
 
 # ---------------------------------------------------------------- events
 
-def compact_start(parts):
-    """Leave headroom for the host's context limit. Never silently lose a section."""
-    full = "\n\n---\n\n".join(parts)
-    if len(full.encode()) <= 7200:
-        return full
-    result = ["Compact startup. Before acting, read the full machine rules and @ imports and "
-              "MEMORY.md (includes global decisions). Run lack summary for omitted alerts."]
-    for part in parts:
-        title, _, body = part.partition("\n\n")
-        budget = 320 if title.startswith("## ~/") else 5400
-        if title.startswith("## MEMORY"):
-            names = ", ".join(re.findall(r"^- \[([^\]]+)\]\(notes/", body, re.M))
-            if not names:
-                names = body.partition("## Notes\n")[2].partition("\n")[0]
-            body = "Full index: ~/lack/MEMORY.md\n" + names
-            budget = 800
-        if len(body.encode()) > budget:
-            head = body.encode()[:budget].decode(errors="ignore")
-            body = head.rpartition("\n")[0] + "\n[truncated; read full source]"
-        result.append(title + "\n\n" + body)
-    return "\n\n".join(result)
-
-
 def session_start(data):
     root = brain_root()
+    ctx, _, _ = run_engine(root, "session-start", {
+        "name": "session-start", "session": session_id(data), "cwd": str(data.get("cwd") or ""),
+        "source": str(data.get("source") or ""), "agent": "codex", "budget": SYNC_BUDGET})
     parts = []
     rules = read_text(CLAUDE_MD)
     if rules:
         parts.append("## ~/.claude/CLAUDE.md (machine rules; its @ imports are expanded)\n\n%s"
                      % expand_imports(rules, CLAUDE_MD))
-    ctx, _, _ = run_engine(root, "session-start", {
-        "name": "session-start", "session": session_id(data), "cwd": str(data.get("cwd") or ""),
-        "source": str(data.get("source") or ""), "agent": "codex", "budget": SYNC_BUDGET})
     if ctx.strip():
         parts.append("## Lack session start\n\n%s" % ctx.strip())
     index = read_text(os.path.join(root, "MEMORY.md"))
     if index:
         parts.append("## MEMORY.md (Lack index)\n\n%s" % index)
     if parts:
-        sys.stdout.write(compact_start(parts) + "\n")
+        sys.stdout.write("\n\n---\n\n".join(parts) + "\n")
     return 0
 
 
