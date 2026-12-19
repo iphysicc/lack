@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import re
 import subprocess
 import time
 from typing import Dict, List, Optional, Tuple
@@ -199,36 +200,99 @@ def _debt_epoch(stamp: str) -> Optional[float]:
         return None
 
 
-def _last_brain_write(brain: core.Brain) -> float:
-    rc, out, _ = brain.git("log", "-1", "--format=%ct", "--", "notes", "decisions", "me", "machines", "open.md",
-                           "rules", "skills")
-    try:
-        return float(out.strip()) if rc == 0 and out.strip() else 0.0
-    except ValueError:
-        return 0.0
+MEMORY_DIRS = ("notes", "decisions", "me", "machines", "open.md", "rules", "skills")
+
+
+def _memory_commits(brain: core.Brain, since: float) -> List[Tuple[float, str]]:
+    """(commit time, the lines it added to memory files) for brain commits since `since`, newest first."""
+    rc, out, _ = brain.git("log", "--since=@%d" % int(since), "--format=%x00%ct", "-p", "--unified=0", "--no-color",
+                           "--no-ext-diff", "--", *MEMORY_DIRS, timeout=10)
+    commits: List[Tuple[float, str]] = []
+    if rc != 0:
+        return commits
+    for block in out.split("\0")[1:]:
+        lines = block.split("\n")
+        head = lines[0].strip() if lines else ""
+        if head.isdigit():
+            added = [ln[1:] for ln in lines[1:] if ln.startswith("+") and not ln.startswith("+++")]
+            commits.append((float(head), "\n".join(added)))
+    return commits
+
+
+def _mentions(text: str, repo: str) -> bool:
+    """True when text names a repository root as a whole path: its ~ path, that path without ~/, or (when
+    distinctive, four or more characters) its directory name as a whole word. `~/web/alpha-extra` does not name
+    `~/web/alpha`."""
+    forms = [repo.rstrip("/")]
+    if forms[0].startswith("~/"):
+        forms.append(forms[0][2:])
+    for f in forms:
+        if f and re.search(r"(?<![\w./-])%s(?![\w.-])" % re.escape(f), text):
+            return True
+    name = repo.rstrip("/").rsplit("/", 1)[-1]
+    return len(name) >= 4 and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text) is not None
+
+
+def _debt_paid(brain: core.Brain, at: float, repos: List[str], commits) -> bool:
+    """A debt row is paid by a brain commit after it that added memory lines about one of its repos. Another
+    session's unrelated write (a profile edit, another product's note) leaves it standing, and so does a file that
+    mentioned the repo before."""
+    return any(ct >= at and any(_mentions(added, r) for r in repos) for ct, added in commits)
 
 
 def _w_debt(brain: core.Brain) -> List[str]:
-    """Sessions that edited repos and never touched the brain. A row goes away once the brain has been
-    written to after it (by that session's successor or anyone) or when it is three days old."""
+    """Sessions that edited repos and never touched the brain. A row goes away once a later brain commit wrote a
+    memory file about one of its repos, or when it is three days old."""
     text = _take(brain.local / "debt.tsv")
     rows = [ln for ln in (text or "").split("\n") if ln.strip()][-5:]
     if not rows:
         return []
-    written = _last_brain_write(brain)
     now = time.time()
+    stamps = [t for t in (_debt_epoch(_cut(ln.split("\t")[0], 20)) for ln in rows) if t is not None]
+    commits = _memory_commits(brain, min(stamps)) if stamps else []
     out = ["Memory debt (sessions that made repo edits and wrote nothing to the brain). Compare those repos' recent "
            "commits with their notes and save only what is missing; already recorded means nothing to do:"]
     for ln in rows:
         p = ln.split("\t")
         date = _cut(p[0], 20) if p else ""
         at = _debt_epoch(date)
-        if at is not None and (at < written or now - at > DEBT_MAX_AGE):
+        repos_raw = p[2].split() if len(p) > 2 else []
+        if at is not None and (now - at > DEBT_MAX_AGE or _debt_paid(brain, at, repos_raw, commits)):
             continue
         n = _cut(p[1], 10) if len(p) > 1 else "?"
         repos = _cut(p[2], 80) if len(p) > 2 else ""
         out.append("  %s: %s edit(s) in %s" % (date, n, repos) if repos else "  %s: %s edit(s)" % (date, n))
     return out if len(out) > 1 else []
+
+
+def _w_worker_writes(brain: core.Brain) -> List[str]:
+    """Brain files a worker session wrote. No sync commits them; they stay until a lead session writes the file
+    (then it is committed as that session's own) or commits or reverts it by hand. Repeated every session."""
+    holds = core.worker_holds(brain)
+    tks = core.takeovers(brain)
+    out: List[str] = []
+    unknown = core.unknown_holds(holds) + [t.id for t in tks if t.path is None]
+    if unknown:
+        out.append("A worker hold record cannot be trusted (%s: unreadable, partial or malformed): it may hold any "
+                   "brain path, so no sync commits anything while it exists. Review the worker's changes in %s, "
+                   "then delete the record file(s) under %s." % (_cut(", ".join(unknown), 200), _cut(brain.root, 200),
+                                                                 _cut(brain.local, 200)))
+    changed = [p for p, t in sorted(core.latest_takeovers(tks).items()) if core.takeover_changed(brain, t)]
+    if changed:
+        out.append("Taken over from a worker but changed since (a later worker write?), so held back from every "
+                   "commit: %s. Review each, then write it again with a file tool to take it over."
+                   % _cut(", ".join(changed[:8]), 400))
+    held = core.worker_writes(brain, holds)
+    if not held:
+        return out
+    items = ["%s (worker %s)" % (_cut(rel, 120), _cut(sess, 60)) for rel, (sess, _ts) in sorted(held.items())[:8]]
+    more = " and %d more" % (len(held) - 8) if len(held) > 8 else ""
+    return out + ["Brain files written by worker sessions, held back from every commit: %s%s. Review each as the "
+                  "lead: take it over by writing it with a file tool, or revert it (git -C %s checkout -- <file>, or "
+                  "delete a new file). A held directory holds everything beneath it; writing one file beneath it "
+                  "with a file tool takes over only that file, gives every other changed file beneath it its own "
+                  "hold, and releases the directory record; then take over or revert those one by one."
+                  % ("; ".join(items), more, _cut(brain.root, 200))]
 
 
 def _w_sync_health(brain: core.Brain) -> List[str]:
@@ -430,7 +494,7 @@ def render(brain: core.Brain, session: str = "", gate_notice: Optional[str] = No
     """
     warnings: List[str] = []
     for fn in (_w_pending_messages, lambda b: _w_sync(b, gate_notice), _w_check, _w_recall, _w_review_due,
-               lambda b: _w_sessions(b, session), _w_debt, _w_sync_health, _w_upstream):
+               lambda b: _w_sessions(b, session), _w_debt, _w_worker_writes, _w_sync_health, _w_upstream):
         warnings.extend(_section(fn, brain))
     clean_monitor = False
     try:

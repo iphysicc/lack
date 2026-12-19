@@ -187,19 +187,60 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("2026-11-02", out)
         self.assertFalse((self.b.local / "debt.tsv").exists())
 
-    def test_debt_row_is_dropped_when_the_brain_was_written_after_it(self):
+    def _debt_with_commit(self, note_body):
         init_repo(self.b.root)
         self.b.ensure_local()
-        (self.b.root / "notes").mkdir(exist_ok=True)
-        (self.b.root / "notes" / "x.md").write_text("x\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(self.b.root), "add", "-A"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(self.b.root), "commit", "-q", "-m", "note"], check=True, capture_output=True)
         old = time.strftime("%m-%d %H:%M", time.localtime(time.time() - 7200))
         new = time.strftime("%m-%d %H:%M", time.localtime(time.time() + 3600))
-        (self.b.local / "debt.tsv").write_text("%s\t3\t~/a\n%s\t4\t~/b\n" % (old, new), encoding="utf-8")
-        out = self.render()
-        self.assertNotIn("~/a", out)               # the brain was written after that session
+        (self.b.local / "debt.tsv").write_text("%s\t3\t~/web/alpha-app\n%s\t4\t~/b\n" % (old, new), encoding="utf-8")
+        (self.b.root / "notes").mkdir(exist_ok=True)
+        (self.b.root / "notes" / "x.md").write_text(note_body, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.b.root), "add", "notes/x.md"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.b.root), "commit", "-q", "-m", "note"], check=True, capture_output=True)
+        return self.render()
+
+    def test_debt_row_is_dropped_when_a_note_about_its_repo_was_written_after_it(self):
+        out = self._debt_with_commit("The repo ~/web/alpha-app now deploys with a new step.\n")
+        self.assertNotIn("alpha-app", out)          # the brain was written about that repo after that session
         self.assertIn("~/b", out)
+
+    def test_debt_row_is_dropped_by_the_repo_name_as_a_word(self):
+        out = self._debt_with_commit("alpha-app: the build moved to a new runner.\n")
+        self.assertNotIn("alpha-app", out)
+
+    def test_an_unrelated_brain_write_does_not_pay_a_debt(self):
+        # Another session's profile or product note written after the debt is no evidence the lesson was saved.
+        out = self._debt_with_commit("Prefers short replies; unrelated to any repo.\n")
+        self.assertIn("~/web/alpha-app", out)
+        self.assertIn("~/b", out)
+
+    def test_a_longer_repo_path_does_not_pay_a_shorter_ones_debt(self):
+        out = self._debt_with_commit("Moved ~/web/alpha-app-extra to the new runner; alpha-app-extra is live.\n")
+        self.assertIn("~/web/alpha-app", out)
+
+    def test_an_old_mention_in_a_file_edited_for_another_reason_does_not_pay(self):
+        # The note already named the repo before the debt; the later commit only added an unrelated line.
+        init_repo(self.b.root)
+        (self.b.root / "notes").mkdir(exist_ok=True)
+        (self.b.root / "notes" / "x.md").write_text("About ~/web/alpha-app.\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.b.root), "add", "notes/x.md"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.b.root), "commit", "-q", "-m", "old", "--date", "2000-01-01"],
+                       check=True, capture_output=True,
+                       env=dict(os.environ, GIT_COMMITTER_DATE="2000-01-01T00:00:00"))
+        out = self._debt_with_commit("About ~/web/alpha-app.\nUnrelated profile line.\n")
+        self.assertIn("~/web/alpha-app", out)
+
+    def test_worker_written_files_are_named_every_session(self):
+        core.record_worker_write(self.b, "wk-1", "notes/a.md")
+        core.record_worker_write(self.b, "wk-1", "notes/a.md")     # recorded once
+        core.record_worker_write(self.b, "codex_t2", "open.md")
+        for _ in range(2):                                           # not consumed: repeated until resolved
+            out = self.render()
+            self.assertIn("Brain files written by worker sessions, held back from every commit:", out)
+            self.assertIn("notes/a.md (worker wk-1)", out)
+            self.assertIn("open.md (worker codex_t2)", out)
+        core.release_worker_writes(self.b, ["notes/a.md", "open.md"])
+        self.assertNotIn("written by worker sessions", self.render())
 
     def test_unfinished_merge(self):
         init_repo(self.b.root)

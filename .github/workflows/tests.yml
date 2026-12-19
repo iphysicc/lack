@@ -19,6 +19,8 @@ jobs:
             python: "3.13"
           - os: windows-latest
             python: "3.12"
+          - os: windows-latest
+            python: "3.14"     # ntpath.isabs("/c/...") is False since 3.13; owners run 3.14 on Windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -26,6 +28,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # the guard test loads an old guard from history (the incident baseline)
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}

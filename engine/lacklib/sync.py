@@ -9,7 +9,14 @@ Promises:
    `approve_remote` for that exact commit, and some paths are never merged at all;
 3. the merge names the approved sha, never the moving ref, and cannot overwrite local
    untracked or ignored files;
-4. `sync` never leaves the repo mid-merge, never discards a local commit and never raises.
+4. `sync` never leaves the repo mid-merge, never discards a local commit and never raises;
+   it never rewrites a ref after committing (no post-commit verification or rollback), and
+   it commits nothing when HEAD, the branch or the status listing cannot be established.
+
+Accepted limit: worker holds are recorded after the write (PostToolUse), so a worker write
+can reach a commit in the moment before its hold is recorded. Workers are told never to
+write the brain; holds catch mistakes after the fact, and the push scan still checks every
+unpushed line for content hazards.
 
 Everything the remote controls (paths, modes, names, history shape) is hostile input:
 names that reach a message go through `_q`, and nothing from the remote is trusted for
@@ -179,8 +186,57 @@ def _rev(brain: core.Brain, ref: str) -> Optional[str]:
     return sha if rc == 0 and sha else None
 
 
-def _head(brain: core.Brain) -> Optional[str]:
-    return _rev(brain, "HEAD")
+HEAD_UNBORN = "unborn"                           # _head(): confirmed, the branch has no commit yet
+HEAD_ERROR = "error"                             # _head(): HEAD could not be established (timeout, failure)
+_SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _is_sha(v: Optional[str]) -> bool:
+    return bool(v) and bool(_SHA_RE.fullmatch(v or ""))
+
+
+def _head(brain: core.Brain) -> str:
+    """HEAD's commit sha, HEAD_UNBORN when it is confirmed that the current branch has no commit yet, or HEAD_ERROR
+    when it cannot be established (a timeout, a failure, a detached or broken HEAD). Never None: a failed read is
+    never taken for an unborn branch. Every git answer counts only with its expected exit code, its expected shape
+    and nothing on stderr (a warning about a broken ref means the answer is not established)."""
+    rc, out, err = brain.git("rev-parse", "--verify", "-q", "HEAD^{commit}")
+    sha = out.strip()
+    if err.strip():
+        return HEAD_ERROR
+    if rc == 0:
+        return sha if _is_sha(sha) else HEAD_ERROR
+    if rc != 1 or sha:
+        return HEAD_ERROR
+    ref = _symbolic_head(brain)
+    if ref is None or not ref.startswith("refs/heads/"):
+        return HEAD_ERROR
+    rc, found, err = brain.git("for-each-ref", "--format=%(objectname)", ref)
+    return HEAD_UNBORN if rc == 0 and not found.strip() and not err.strip() else HEAD_ERROR
+
+
+_REF_RE = re.compile(r"refs/heads/[^\s\0]+")
+HEAD_DETACHED = ""                               # _symbolic_head(): confirmed detached
+
+
+def _symbolic_head(brain: core.Brain) -> Optional[str]:
+    """The branch ref HEAD points to (refs/heads/<name>), HEAD_DETACHED when git confirms HEAD is detached (exit 1,
+    no output, no diagnostics), else None: not established (any other exit, a timeout, stderr text, odd output)."""
+    rc, out, err = brain.git("symbolic-ref", "-q", "HEAD")
+    if err.strip():
+        return None
+    ref = out.strip()
+    if rc == 0 and _REF_RE.fullmatch(ref):
+        return ref
+    if rc == 1 and not ref:
+        return HEAD_DETACHED
+    return None
+
+
+def _head_sha(brain: core.Brain) -> Optional[str]:
+    """HEAD's sha, else None (unborn or unknown): for readers that only act on an established commit."""
+    h = _head(brain)
+    return h if _is_sha(h) else None
 
 
 def _is_work_tree(brain: core.Brain) -> bool:
@@ -500,29 +556,14 @@ def _gate_text(brain: core.Brain, head: Optional[str], target: str, gated: List[
 
 # ---------------------------------------------------------------- status
 
-def _parse_status(raw: str) -> List[Tuple[str, List[str]]]:
-    """Parse `git status --porcelain=v1 -z`. A rename/copy record carries a second path field."""
-    parts = raw.split("\0")
-    out: List[Tuple[str, List[str]]] = []
-    i = 0
-    while i < len(parts):
-        rec = parts[i]
-        i += 1
-        if len(rec) < 4:
-            continue
-        xy, path = rec[:2], rec[3:]
-        paths = [path]
-        if xy[0] in "RC" or xy[1] in "RC":
-            if i < len(parts) and parts[i]:
-                paths.append(parts[i])
-            i += 1
-        out.append((xy, paths))
-    return out
+_parse_status = core.parse_status
 
 
-def _status(brain: core.Brain) -> Optional[List[Tuple[str, List[str]]]]:
-    rc, out, _ = brain.git("status", "--porcelain=v1", "-z", "--untracked-files=all")
-    return _parse_status(out) if rc == 0 else None
+def _status(brain: core.Brain, timeout: Optional[float] = 30,
+            report: Optional[dict] = None) -> Optional[List[Tuple[str, List[str]]]]:
+    """The validated status listing (see core.git_status): None when it may be incomplete or took over timeout.
+    report (optional): gets "timed_out" (git was killed at the timeout), for the hold scan's retry decision."""
+    return core.git_status(brain, timeout=timeout, report=report)
 
 
 def _skip(rel: str) -> bool:
@@ -645,12 +686,94 @@ def _pathspec_stdin(paths: List[str]) -> str:
 
 # ---------------------------------------------------------------- commit stage
 
+def _under(path: str, held: Set[str]) -> bool:
+    """path (folded) is a held path or lies under a held directory ("." holds the whole brain)."""
+    if path in held or "." in held:
+        return True
+    parts = path.split("/")
+    return any("/".join(parts[:i]) in held for i in range(1, len(parts)))
+
+
+def _held_worker_writes(brain: core.Brain, entries, holds: List[core.Hold],
+                        tks: List[core.Takeover]) -> Optional[Set[str]]:
+    """Folded paths a worker session wrote that no lead session has taken over, plus taken-over paths whose
+    content changed since the takeover (a worker write after it): no sync commits them, whoever runs it and however
+    settled they are (the summary names them for the lead). A held directory covers every dirty path beneath it.
+    holds are the records read before the status snapshot: a record with nothing dirty at or beneath its path
+    (committed by hand, reverted) is forgotten; one created after the snapshot is not among them and stays. None
+    when any record cannot be trusted: it may hold anything, so nothing is committed while it exists."""
+    if core.unknown_holds(holds) or any(t.path is None for t in tks):
+        return None
+    dirty = {_fold(p) for _xy, ps in entries for p in ps}
+    held = _changed_takeovers(brain, tks)
+    recorded = core.worker_writes(brain, holds)
+    clean_tks = {t.id for t in tks if t.path is not None and _fold(t.path) not in dirty}
+    if clean_tks:
+        core.release_takeovers(brain, clean_tks)
+    if not recorded:
+        return held
+    rec = {_fold(r) for r in recorded}
+    covered = {d for d in dirty if _under(d, rec)}
+    gone = [r for r in recorded if not any(_under(d, {_fold(r)}) for d in covered)]
+    if gone:
+        core.release_worker_writes(brain, gone, ids={h.id for h in holds})
+    return held | {_fold(r) for r in recorded if _fold(r) not in {_fold(g) for g in gone}}
+
+
+def _changed_takeovers(brain: core.Brain, tks: List[core.Takeover]) -> Set[str]:
+    """Folded taken-over paths whose content no longer has the hash recorded at the takeover."""
+    return {_fold(p) for p, t in core.latest_takeovers(tks).items() if core.takeover_changed(brain, t)}
+
+
+def _held_now(brain: core.Brain, paths: List[str]) -> List[str]:
+    """paths minus any a worker registered in the meantime or that changed since their takeover (checked again
+    right before staging and committing); nothing at all while an untrusted record exists."""
+    holds = core.worker_holds(brain)
+    tks = core.takeovers(brain)
+    if core.unknown_holds(holds) or any(t.path is None for t in tks):
+        return []
+    held = {_fold(r) for r in core.worker_writes(brain, holds)} | _changed_takeovers(brain, tks)
+    return [p for p in paths if not _under(_fold(p), held)]
+
+
+UNKNOWN_HOLD_MSG = ("not committed: a worker hold record cannot be trusted (%s: unreadable, partial or malformed); it "
+                    "may hold any brain path, so nothing is committed while it exists. Inspect the worker's changes, "
+                    "then delete the record file(s) under %s")
+CHANGED_TAKEOVER_MSG = ("not committed: %s changed after a lead session took it over from a worker (a later worker "
+                        "write?). Review it, then write it again with a file tool to take it over.")
+
+
+def _untrusted(brain: core.Brain, holds: List[core.Hold], tks: List[core.Takeover]) -> str:
+    names = core.unknown_holds(holds) + [t.id for t in tks if t.path is None]
+    return ", ".join(names)[:200]
+
+
+def _settle_takeovers(brain: core.Brain, tks: List[core.Takeover], committed: List[str]) -> None:
+    """Forget the takeover records (read before the snapshot) of paths now committed (checked unchanged right before
+    staging)."""
+    done = {_fold(p) for p in committed}
+    names = {t.id for t in tks if t.path is not None and _fold(t.path) in done}
+    if names:
+        core.release_takeovers(brain, names)
+
+
 def _commit_stage(brain: core.Brain, session: str, res: SyncResult, run: _Run) -> bool:
     """Commit this run's files. Returns False when pushing must not happen."""
+    holds = core.worker_holds(brain)                     # read before the snapshot (see _held_worker_writes)
+    tks = core.takeovers(brain)
     entries = _status(brain)
     if entries is None:
         res.messages.append("git status failed in %s; run: git -C %s status" % (_root(brain), _root(brain)))
         return True
+    held = _held_worker_writes(brain, entries, holds, tks)
+    if held is None:
+        res.messages.append(UNKNOWN_HOLD_MSG % (_untrusted(brain, holds, tks), brain.local))
+        return True
+    changed = _changed_takeovers(brain, tks)
+    if changed:
+        res.messages.append(CHANGED_TAKEOVER_MSG % _names(sorted(changed)))
+    if held:
+        entries = [(xy, ps) for xy, ps in entries if not any(_under(_fold(p), held) for p in ps)]
     paths, unmerged, never = _choose(brain, session, entries)
     if unmerged:
         res.messages.append("unmerged paths without a merge in progress: %s. Resolve them: git -C %s status"
@@ -681,64 +804,40 @@ def _commit_stage(brain: core.Brain, session: str, res: SyncResult, run: _Run) -
         else:
             clean.append(rel)
     # add + commit only these paths; entries staged by others stay out
-    for _attempt in range(3):
-        if not clean:
-            return True
-        run.touch()
-        rc, tracked_out, _ = brain.git("ls-files", "-z")
-        tracked = set(tracked_out.split("\0")) if rc == 0 else set()
-        to_add = [p for p in clean if os.path.lexists(brain.abs(p)) or p in tracked]
-        if to_add:
-            rc, out, err = brain.git(LITERAL, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
-                                     stdin=_pathspec_stdin(to_add))
-            if rc != 0:
-                res.messages.append("git add failed (%s); run: lack sync" % _line(err or out))
-                return True
-        rc, out, _ = brain.git("diff", "--cached", "--no-renames", "--name-only", "-z")
-        staged = set(out.split("\0")) if rc == 0 else set()
-        to_commit = [p for p in clean if p in staged]
-        if not to_commit:
-            return True
-        before = _head(brain)
-        rc, out, err = brain.git(LITERAL, "commit", "-q", "-m", _commit_message(brain, to_commit), "--only",
-                                 "--pathspec-from-file=-", "--pathspec-file-nul",
-                                 stdin=_pathspec_stdin(to_commit))
+    clean = _held_now(brain, clean)
+    if not clean:
+        return True
+    if _head(brain) == HEAD_ERROR:                # HEAD not established: stage and commit nothing
+        res.messages.append("not committed: git could not establish HEAD (timeout, failure or a diagnostic); "
+                            "nothing was committed or pushed. Check: git -C %s status, then: lack sync"
+                            % _root(brain))
+        return False
+    run.touch()
+    rc, tracked_out, _ = brain.git("ls-files", "-z")
+    tracked = set(tracked_out.split("\0")) if rc == 0 else set()
+    to_add = [p for p in clean if os.path.lexists(brain.abs(p)) or p in tracked]
+    if to_add:
+        rc, out, err = brain.git(LITERAL, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
+                                 stdin=_pathspec_stdin(to_add))
         if rc != 0:
-            res.messages.append("git commit failed (%s); run: lack sync" % _line(err or out))
+            res.messages.append("git add failed (%s); run: lack sync" % _line(err or out))
             return True
-        after = _head(brain)
-        # `commit --only` takes the working-tree content at commit time, so verify what was
-        # really committed. A file that changed after the scan and now trips it is undone.
-        late = []
-        for rel in to_commit:
-            rc, blob, _ = brain.git("cat-file", "-p", "%s:%s" % (after, rel))
-            if rc == 0 and ("\0" in blob or any(f.blocking for f in check.scan_blocking(rel, blob))):
-                late.append(rel)
-        if not late:
-            res.committed.extend(to_commit)
-            return True
-        for rel in late:
-            res.blocked.append(rel)
-            res.messages.append("not committed: %s: changed after the scan and now has secret-like text, "
-                                "a conflict marker, hidden Unicode or binary content; fix the file" % _clean(rel))
-        short = (after or "")[:8]
-        if _head(brain) != after:
-            res.messages.append("blocked text was committed in commit %s (%s) and other commits sit on top; push "
-                                "stopped. Fix: git -C %s log -3, remove it, then: lack sync"
-                                % (short, _names(late), _root(brain)))
-            return False
-        if before is None:
-            rc1, _, _ = brain.git("update-ref", "-d", "HEAD")
-        else:
-            rc1, _, _ = brain.git("reset", "-q", "--soft", before)
-        rc2, _, _ = brain.git(LITERAL, "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul",
-                              stdin=_pathspec_stdin(late))
-        if rc1 != 0 or rc2 != 0 or _head(brain) != before:
-            res.messages.append("blocked text was committed in commit %s (%s) and the undo failed; push stopped. "
-                                "Fix: git -C %s reset --soft HEAD~1 (or remove the text), then: lack sync"
-                                % (short, _names(late), _root(brain)))
-            return False
-        clean = [p for p in clean if p not in late]
+    rc, out, _ = brain.git("diff", "--cached", "--no-renames", "--name-only", "-z")
+    staged = set(out.split("\0")) if rc == 0 else set()
+    to_commit = _held_now(brain, [p for p in clean if p in staged])
+    if not to_commit:
+        return True
+    rc, out, err = brain.git(LITERAL, "commit", "-q", "-m", _commit_message(brain, to_commit), "--only",
+                             "--pathspec-from-file=-", "--pathspec-file-nul",
+                             stdin=_pathspec_stdin(to_commit))
+    if rc != 0:                                  # failed or timed out: the state is unknown; no remote step
+        res.messages.append("git commit failed or timed out (%s); nothing was pushed. Run: lack sync"
+                            % _line(err or out))
+        return False
+    # No post-commit verification or rollback: sync never rewrites a ref after committing. Content that
+    # changed after the scan reaches the commit as it is; the push scan checks every unpushed line first.
+    res.committed.extend(to_commit)
+    _settle_takeovers(brain, tks, to_commit)
     return True
 
 
@@ -951,7 +1050,7 @@ def _remote_stage(brain: core.Brain, res: SyncResult, run: _Run) -> None:
         res.messages.append("origin is the public Lack template (github.com/%s): nothing is fetched or pushed. "
                             "Point origin at your own private repository." % core.UPSTREAM_REPO)
         return
-    head = _head(brain)
+    head = _head_sha(brain)
     origin = _rev(brain, REMOTE_REF)
     if run.quick:
         if head is None:
@@ -977,6 +1076,11 @@ def _remote_stage(brain: core.Brain, res: SyncResult, run: _Run) -> None:
         _push(brain, res, run)
         return
     head = _head(brain)
+    if head == HEAD_ERROR:
+        res.messages.append("git could not establish HEAD (timeout or failure); nothing was merged or pushed. "
+                            "Check: git -C %s status, then: lack sync" % _root(brain))
+        return
+    head = head if _is_sha(head) else None
     needs_merge = True
     if head is not None:
         rc, _, _ = brain.git("merge-base", "--is-ancestor", target, head)
@@ -1082,7 +1186,7 @@ def _merge_step(brain: core.Brain, head: Optional[str], target: str, res: SyncRe
 
 
 def _push(brain: core.Brain, res: SyncResult, run: _Run) -> None:
-    head = _head(brain)
+    head = _head_sha(brain)
     if head is None:
         return
     origin = _rev(brain, REMOTE_REF)
@@ -1141,16 +1245,19 @@ def _clear_stale_index_lock(brain: core.Brain, res: SyncResult) -> None:
 
 
 def _branch_problem(brain: core.Brain) -> Optional[str]:
-    """What HEAD is when it is not `main` (a branch name or "a detached HEAD"); None when it is main."""
-    rc, out, _ = brain.git("symbolic-ref", "-q", "HEAD")
-    ref = out.strip()
-    if rc == 0 and ref == "refs/heads/main":
-        return None
-    if rc == 0 and ref:
-        return _clean(ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref) or "an unnamed branch"
-    if rc == 1:
+    """What HEAD is when it is not `main` (a branch name, "a detached HEAD", or BRANCH_UNKNOWN when git gives no
+    clean answer); None only when git confirms it is main."""
+    ref = _symbolic_head(brain)
+    if ref is None:
+        return BRANCH_UNKNOWN
+    if ref == HEAD_DETACHED:
         return "a detached HEAD"
-    return None                                  # git failed in some other way: carry on as before
+    if ref == "refs/heads/main":
+        return None
+    return _clean(ref[len("refs/heads/"):]) or "an unnamed branch"
+
+
+BRANCH_UNKNOWN = "a branch git could not establish"
 
 
 def _abort_killed_merge(brain: core.Brain, res: SyncResult) -> None:
@@ -1189,6 +1296,11 @@ def _sync(brain: core.Brain, session: str, quick: bool, res: SyncResult, run: _R
                                 % (_root(brain), _root(brain), _root(brain)))
             return
         branch = _branch_problem(b)
+        if branch == BRANCH_UNKNOWN:
+            res.messages.append("sync skipped: git could not establish which branch the brain is on (timeout, "
+                                "failure or a diagnostic); nothing was committed or pushed. Check: git -C %s status"
+                                % _root(brain))
+            return
         if branch:
             if not quick:
                 res.messages.append("sync skipped: the brain is on %s, not main. Run: git -C %s checkout main"
@@ -1209,6 +1321,9 @@ def _fetched_state(brain):
     if target is None:
         return None
     head = _head(brain)
+    if head == HEAD_ERROR:
+        return None
+    head = head if _is_sha(head) else None           # the sha established above (None: confirmed unborn)
     if head is not None:
         rc, _, _ = brain.git("merge-base", "--is-ancestor", target, head)
         if rc == 0:
@@ -1353,7 +1468,7 @@ def _rules_state(brain: core.Brain) -> Optional[dict]:
     path = brain.local / RULES_STATE_FILE
     if not path.exists():
         _write_rules_state(brain)
-        return {"sha": _head(brain) or "", "hash": _rules_hash(brain)}
+        return {"sha": _head_sha(brain) or "", "hash": _rules_hash(brain)}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("hash"), str):
@@ -1364,7 +1479,7 @@ def _rules_state(brain: core.Brain) -> Optional[dict]:
 
 
 def _write_rules_state(brain: core.Brain) -> str:
-    sha = _head(brain) or ""
+    sha = _head_sha(brain) or ""
     core.atomic_write(brain.ensure_local() / RULES_STATE_FILE,
                       json.dumps({"sha": sha, "hash": _rules_hash(brain)}) + "\n")
     return sha

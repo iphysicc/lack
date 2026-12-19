@@ -105,7 +105,10 @@ def main():
             "bash-guard: engine/guard/bash-guard.py missing or incomplete; command blocked (only a plain `git clone` of the lack repo is allowed). Restore the brain; ask the owner.",
         )
 
-    guard_in = json.dumps({"tool_input": {"command": cmd}, "cwd": cwd})
+    # session_id is the canonical id the other hooks use as the engine session (agy_<conversationId>), which is
+    # also the worker marker's name, so a worker marked only in <brain>/.local/workers/ is recognised as one.
+    conv_id = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("conversationId") or "default")) or "default"
+    guard_in = json.dumps({"tool_input": {"command": cmd}, "cwd": cwd, "session_id": "agy_%s" % conv_id})
     try:
         res = subprocess.run(
             [sys.executable, "-I", guard],

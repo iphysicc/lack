@@ -186,7 +186,10 @@ def pre_tool(data):
     if not guard_is_complete(guard):
         return block("bash-guard: %s missing or incomplete; command blocked. Restore the brain (git clone of the brain repo into ~/lack, run by the owner)." % guard + BLOCK_TAIL)
     try:
-        res = subprocess.run([sys.executable, "-I", guard], input=json.dumps({"tool_input": {"command": cmd}, "cwd": cwd}),
+        # session_id is the canonical id (the engine hooks' ev.session, the worker marker's name), so a worker
+        # marked only in <brain>/.local/workers/ is recognised as one.
+        res = subprocess.run([sys.executable, "-I", guard],
+                             input=json.dumps({"tool_input": {"command": cmd}, "cwd": cwd, "session_id": session_id(data)}),
                              capture_output=True, text=True, timeout=8, check=False)
     except subprocess.TimeoutExpired:
         return block("bash-guard timed out after 8s; command blocked." + BLOCK_TAIL)

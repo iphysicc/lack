@@ -239,6 +239,24 @@ class StatusParsing(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(sync._parse_status(""), [])
 
+    def test_malformed_listings_are_rejected(self):
+        for raw in ("?\0", " M a.md\0?? b", "R  new.md\0", "R  new.md\0\0", "?? b.md\0ab\0", "?? b.md\0\0",
+                    "?? b.md", "??_b.md\0"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    sync._parse_status(raw)
+
+    def test_git_status_is_none_for_a_malformed_listing(self):
+        import tempfile
+        from lacklib import core
+        with tempfile.TemporaryDirectory() as d:
+            brain = core.Brain(__import__("pathlib").Path(d))
+            for raw in (" M a.md\0R  b.md\0", "?\0", " M a.md"):
+                with self.subTest(raw=raw), mock.patch.object(core.Brain, "git", return_value=(0, raw, "")):
+                    self.assertIsNone(core.git_status(brain))
+            with mock.patch.object(core.Brain, "git", return_value=(0, " M a.md\0R  b.md\0a.md\0", "")):
+                self.assertEqual(core.git_status(brain), [(" M", ["a.md"]), ("R ", ["b.md", "a.md"])])
+
 
 class Blocking(Base):
     def test_secret_file_excluded_clean_file_committed(self):
@@ -265,8 +283,9 @@ class Blocking(Base):
         r = sync.sync(self.a, "s1", quick=True)
         self.assertEqual(r.blocked, ["notes/bin.md"])
 
-    def test_late_secret_is_undone_before_push(self):
-        """A file that changes between the scan and the commit is caught on the committed blob."""
+    def test_late_secret_is_committed_locally_but_never_pushed(self):
+        """Round 7: no post-commit rollback. A file that changes between the scan and the commit reaches the local
+        commit as it is; sync rewrites no ref, and the push scan refuses to publish it."""
         put(self.a, "notes/race.md", "clean\n")
         real = sync._read_text
         calls = {"n": 0}
@@ -283,11 +302,10 @@ class Blocking(Base):
             r = sync.sync(self.a, "s1", quick=False)
         finally:
             sync._read_text = real
-        self.assertEqual(r.blocked, ["notes/race.md"])
-        self.assertEqual(r.committed, [])
-        self.assertNotIn("notes/race.md", self.tracked())
-        self.assertEqual(git(self.a.root, "rev-parse", "HEAD"), self.env.origin_sha())
+        self.assertEqual(r.committed, ["notes/race.md"])
+        self.assertNotEqual(git(self.a.root, "rev-parse", "HEAD"), self.env.origin_sha())
         self.assertFalse(r.pushed)
+        self.assertEqual(self.env.origin_sha(), git(self.a.root, "rev-parse", "HEAD~1"))
 
 
 class Remote(Base):
@@ -1251,11 +1269,15 @@ class TextOnly(EnvCase):
         return git(brain.root, "ls-files").splitlines()
 
 
-class LateUndo(EnvCase):
-    def race(self, env, fail_reset):
+class NoPostCommitRewrite(EnvCase):
+    """Round 7: after `git commit` sync never runs update-ref or reset (no verification, no rollback), and a later
+    sync still refuses to push the late secret (push scan)."""
+
+    def test_the_post_commit_path_never_touches_refs(self):
+        env = self.fresh()
+        before = env.origin_sha()
         put(env.a, "notes/race.md", "clean\n")
-        real_read = sync._read_text
-        n = {"c": 0}
+        real_read, real_git, n, calls = sync._read_text, env.a.git, {"c": 0}, []
 
         def racing(brain, rel):
             text = real_read(brain, rel)
@@ -1264,41 +1286,23 @@ class LateUndo(EnvCase):
                 put(brain, rel, secret_text())
             return text
 
-        real_git = env.a.git
-
-        def maybe_fail(*args, **kw):
-            if fail_reset and "reset" in args:
-                return 1, "", "fatal: cannot lock ref"
+        def logged(*args, **kw):
+            calls.append(args)
             return real_git(*args, **kw)
-
         sync._read_text = racing
-        env.a.git = maybe_fail
+        env.a.git = logged
         try:
-            return sync.sync(env.a, "s1", quick=False)
+            r = sync.sync(env.a, "s1", quick=False)
+            r2 = sync.sync(env.a, "s1")
         finally:
             sync._read_text = real_read
             env.a.git = real_git
-
-    def test_undo_failure_stops_the_push_and_names_the_commit(self):
-        env = self.fresh()
-        before = env.origin_sha()
-        r = self.race(env, fail_reset=True)
-        self.assertFalse(r.pushed)
+        i = next(k for k, c in enumerate(calls) if "commit" in c and "--only" in c)
+        self.assertFalse([c for c in calls[i:] if "update-ref" in c or "reset" in c], calls[i:])
+        self.assertEqual(r.committed, ["notes/race.md"])
+        self.assertFalse(r.pushed or r2.pushed)
         self.assertEqual(env.origin_sha(), before)
-        bad = git(env.a.root, "rev-parse", "HEAD")
-        self.assertNotEqual(bad, before)                          # the undo really did not happen
-        self.assertTrue(any("committed in commit %s" % bad[:8] in m and "undo failed" in m for m in r.messages), r.messages)
-        self.assertEqual(r.blocked, ["notes/race.md"])
-        # a later plain sync still refuses to publish it (push scan)
-        r2 = sync.sync(env.a, "s1")
-        self.assertFalse(r2.pushed)
-        self.assertEqual(env.origin_sha(), before)
-
-    def test_undo_success_still_works(self):
-        env = self.fresh()
-        r = self.race(env, fail_reset=False)
-        self.assertEqual(r.blocked, ["notes/race.md"])
-        self.assertEqual(git(env.a.root, "rev-parse", "HEAD"), env.origin_sha())
+        self.assertEqual(git(env.a.root, "rev-parse", "HEAD~1"), before)
 
 
 class DoubleClaim(EnvCase):
@@ -2447,3 +2451,122 @@ class RemoteNoticeState(EnvCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeadInspection(EnvCase):
+    """Rounds 6-7: HEAD, the branch and the status listing count only when git answers cleanly (expected exit code
+    and shape, nothing on stderr); otherwise sync commits nothing this run. A failed commit stops the run."""
+
+    def faulty(self, brain, fail):
+        """Wrap brain.git: fail(args) returns a (rc, out, err) to use instead of git, or None. Records every call."""
+        real, calls = brain.git, []
+
+        def wrapped(*args, **kw):
+            calls.append(args)
+            out = fail(args)
+            return out if out is not None else real(*args, **kw)
+        brain.git = wrapped
+        self.addCleanup(setattr, brain, "git", real)
+        return calls
+
+    @staticmethod
+    def head_read(args):
+        return args[:3] == ("rev-parse", "--verify", "-q") and args[3:4] == ("HEAD^{commit}",)
+
+    def assert_nothing_committed(self, env, r, calls, before, origin, text):
+        self.assertFalse(r.pushed)
+        self.assertEqual(r.committed, [])
+        self.assertFalse([c for c in calls if "commit" in c and "--only" in c])
+        self.assertFalse([c for c in calls if "update-ref" in c])
+        self.assertEqual(git(env.a.root, "rev-parse", "HEAD"), before)
+        self.assertEqual(env.origin_sha(), origin)
+        self.assertTrue(any(text in m for m in r.messages), r.messages)
+
+    def test_head_states(self):
+        env = self.fresh()
+        self.assertTrue(sync._is_sha(sync._head(env.a)))
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", "-b", "main", td], check=True, capture_output=True)
+            self.assertEqual(sync._head(core.Brain(Path(td))), sync.HEAD_UNBORN)
+        self.faulty(env.a, lambda a: (124, "", "timed out") if self.head_read(a) else None)
+        self.assertEqual(sync._head(env.a), sync.HEAD_ERROR)
+        self.assertIsNone(sync._head_sha(env.a))
+
+    def test_unclean_ref_answers_are_errors_not_unborn(self):
+        env = self.fresh()
+        unborn = (1, "", "")
+        for name, other in (("symbolic-ref fails", lambda a: (128, "", "fatal") if a[:1] == ("symbolic-ref",) else None),
+                            ("symbolic-ref times out", lambda a: (124, "", "") if a[:1] == ("symbolic-ref",) else None),
+                            ("symbolic-ref warns", lambda a: (0, "refs/heads/main\n", "warning: x")
+                             if a[:1] == ("symbolic-ref",) else None),
+                            ("for-each-ref warns", lambda a: (0, "", "warning: ignoring broken ref")
+                             if a[:1] == ("for-each-ref",) else None),
+                            ("for-each-ref times out", lambda a: (124, "", "") if a[:1] == ("for-each-ref",) else None),
+                            ("rev-parse warns", lambda a: (1, "", "warning: broken") if self.head_read(a) else None)):
+            with self.subTest(name):
+                env.a.git = env.a.__class__.git.__get__(env.a)
+                self.faulty(env.a, lambda a, other=other: other(a) or (unborn if self.head_read(a) else None))
+                self.assertEqual(sync._head(env.a), sync.HEAD_ERROR)
+
+    def test_an_unestablished_branch_skips_the_run(self):
+        env = self.fresh()
+        before, origin = git(env.a.root, "rev-parse", "HEAD"), env.origin_sha()
+        put(env.a, "notes/rb0.md", "fine\n")
+        for fail in ((124, "", ""), (0, "", "warning: x"), (0, "garbage\n", ""), (2, "", "")):
+            with self.subTest(fail=fail):
+                env.a.git = env.a.__class__.git.__get__(env.a)
+                calls = self.faulty(env.a, lambda a, fail=fail: fail if a[:1] == ("symbolic-ref",) else None)
+                self.assertEqual(sync._branch_problem(env.a), sync.BRANCH_UNKNOWN)
+                r = sync.sync(env.a, "s1", quick=False)
+                self.assert_nothing_committed(env, r, calls, before, origin, "could not establish which branch")
+
+    def test_head_unreadable_before_the_commit_commits_nothing(self):
+        env = self.fresh()
+        before, origin = git(env.a.root, "rev-parse", "HEAD"), env.origin_sha()
+        put(env.a, "notes/rb1.md", "fine\n")
+        calls = self.faulty(env.a, lambda a: (124, "", "timed out") if self.head_read(a) else None)
+        r = sync.sync(env.a, "s1", quick=False)
+        self.assert_nothing_committed(env, r, calls, before, origin, "could not establish HEAD")
+        self.assertFalse([c for c in calls if c[:1] == ("add",) or c[1:2] == ("add",)])
+
+    def test_a_failed_or_timed_out_commit_stops_the_run(self):
+        env = self.fresh()
+        origin = env.origin_sha()
+        put(env.a, "notes/rb2.md", "fine\n")
+        calls = self.faulty(env.a, lambda a: (124, "", "") if "commit" in a and "--only" in a else None)
+        r = sync.sync(env.a, "s1", quick=False)
+        self.assertFalse(r.pushed)
+        self.assertFalse([c for c in calls if "fetch" in c or "push" in c])
+        self.assertEqual(env.origin_sha(), origin)
+        self.assertTrue(any("commit failed or timed out" in m for m in r.messages), r.messages)
+
+    def test_a_status_with_diagnostics_commits_nothing(self):
+        env = self.fresh()
+        before = git(env.a.root, "rev-parse", "HEAD")
+        put(env.a, "notes/rb3.md", "fine\n")
+        real = env.a.git
+
+        def warn(*args, **kw):
+            rc, out, err = real(*args, **kw)
+            if args[:1] == ("status",):
+                return rc, out, "warning: could not open directory 'notes/x/': Permission denied"
+            return rc, out, err
+        env.a.git = warn
+        self.addCleanup(setattr, env.a, "git", real)
+        self.assertIsNone(sync._status(env.a))
+        r = sync.sync(env.a, "s1", quick=False)
+        self.assertEqual(r.committed, [])
+        self.assertEqual(git(env.a.root, "rev-parse", "HEAD"), before)
+
+    def test_fetched_state_reuses_the_established_head(self):
+        env = self.fresh()
+        n = {"c": 0}
+
+        def second_read_fails(a):
+            if self.head_read(a):
+                n["c"] += 1
+                return (124, "", "") if n["c"] > 1 else None
+            return None
+        self.faulty(env.a, second_read_fails)
+        sync._fetched_state(env.a)
+        self.assertLessEqual(n["c"], 1)

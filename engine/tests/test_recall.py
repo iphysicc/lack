@@ -91,6 +91,8 @@ class Recall(Base):
             cmd = 'cd "brain" %s head -4 notes/alpha.md' % sep
             self.assertEqual(mod.read_paths(cmd, str(self.tmp), str(self.root)), [str(note)])
         self.assertEqual(mod.read_paths("cd brain; cat ../other.md", str(self.tmp), str(self.root)), [])
+        self.assertEqual(mod.HOME_LEAD.sub("H", "$HOME_REPO/a.md"), "$HOME_REPO/a.md")   # whole names only
+        self.assertEqual(mod.HOME_LEAD.sub("H", "${HOME}/a.md"), "H/a.md")
 
     def test_correction_sources(self):
         now = int(time.time()) - 2

@@ -4,6 +4,7 @@ import re
 import shlex
 
 READ_CMDS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "grep", "rg", "awk"}
+HOME_LEAD = re.compile(r"^\$(?:\{HOME\}|HOME(?![A-Za-z0-9_]))")   # $HOME or ${HOME}, not $HOME_REPO
 
 
 def read_paths(cmd, cwd, root, *, kinds=False):
@@ -30,7 +31,7 @@ def read_paths(cmd, cwd, root, *, kinds=False):
         if not words:
             continue
         if words[0] == "cd":
-            target = os.path.expanduser(words[-1].replace("$HOME", home, 1)) if len(words) > 1 else home
+            target = os.path.expanduser(HOME_LEAD.sub(lambda _m: home, words[-1])) if len(words) > 1 else home
             path = os.path.join(base, target)
             if os.path.isdir(path):
                 base = os.path.realpath(path)
@@ -47,7 +48,7 @@ def read_paths(cmd, cwd, root, *, kinds=False):
                 prefix, names, suffix = brace.groups()
                 choices = [prefix + n + suffix for n in names.split(",")[:32]]
             for choice in choices:
-                p = os.path.expanduser(choice.replace("$HOME", home, 1))
+                p = os.path.expanduser(HOME_LEAD.sub(lambda _m: home, choice))
                 p = os.path.realpath(p if os.path.isabs(p) else os.path.join(base, p))
                 if os.path.normcase(p).startswith(root_prefix):
                     partial = os.path.basename(words[0]) not in {"cat", "bat", "nl", "less", "more"}
