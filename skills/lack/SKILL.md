@@ -79,7 +79,7 @@ What was decided, why, and what would reopen it.
 - `lack check` lints the whole brain; a hook runs the fast form after each edit and reports findings to you. Fix them before finishing.
 - `lack index` rebuilds `MEMORY.md`. Hooks do this for you.
 - `lack decisions <area>` lists an area's active and rejected decisions.
-- `lack sync` commits every changed brain file (except `.local/` and `MEMORY.md`), merges `origin/main` and pushes. The stop hook runs it at the end of each turn. A file with a secret-like line, a conflict marker or hidden characters is not committed: if your session wrote it, the stop hook sends you back to fix it. A merge conflict aborts the merge and names the files; resolve it with plain git.
+- `lack sync` commits every changed brain file (except `.local/` and `MEMORY.md`), merges `origin/main` and pushes. The stop hook runs it at the end of each turn. A file with a secret-like line (a provider token, a credential in a URL, or a pasted env line such as `NAME_KEY=value`), a conflict marker or hidden characters is not committed: if your session wrote it, the stop hook sends you back to fix it. A merge conflict aborts the merge and names the files; resolve it with plain git.
 - `lack corrections` finds candidate corrections in supported local transcripts. Claude records rule writes in the transcript. For Codex and Antigravity, the engine associates the preceding user turn with a same-session rule write logged by the hook. This is a heuristic. Propose changes and never write from the list alone.
 
 ## Rules and skills
