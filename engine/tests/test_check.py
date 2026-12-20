@@ -747,38 +747,6 @@ class ScannerHardeningTests(unittest.TestCase):
         for s in samples:
             self.assertEqual(self.flagged("a\n%s\n" % s), [], s)
 
-    def test_provider_token_and_env_line_families(self):
-        body = "a1B2c3D4e5"
-        samples = [
-            "s" + "k-" + "or-v1-" + body * 6,                                   # dashed key body
-            "h" + "f_" + (body * 4)[:34], "gs" + "k_" + body * 4, "gl" + "pat-" + body * 2,
-            "S" + "G." + (body * 3)[:22] + "." + (body * 5)[:43], "ya" + "29." + body * 3,
-            "MT" + "A" + (body * 3)[:22] + "." + body[:6] + "." + (body * 3)[:27],   # Discord bot token
-            "12345" + "67890:" + "AA" + (body * 4)[:33],                          # Telegram bot token
-            "AS" + "IA" + "ABCDEFGHIJ234567", "Authorization: Bea" + "rer " + body * 2,
-            "red" + "is://:" + "p" * 12 + "@cache:6379", "red" + "iss://u:" + "p" * 12 + "@cache/0",
-            "CRON_" + "SECRET=" + body * 2, "export SMTP_" + "PASSWORD='" + body * 2 + "'",
-            "ADMIN_API_" + "KEY = " + body * 2, "DISCORD_" + "TOKEN=" + body + "!x#" + body,
-        ]
-        for s in samples:
-            fs = self.flagged("a\n%s\n" % s)
-            self.assertEqual(len(fs), 1, s[:12])
-            self.assertNotIn(body, fs[0].message)
-
-    def test_env_names_placeholders_and_public_keys_stay_text(self):
-        body = "a1B2c3D4e5"
-        samples = [
-            "Set `CRON_" + "SECRET` in `~/web/app/.env`.", "CRON_" + "SECRET=<value>", "CRON_" + "SECRET=$(openssl rand -hex 32)",
-            "API_" + "KEY=${UPSTREAM_KEY_FROM_VAULT_1}", "ADMIN_API_" + "KEY=changeme", "SSH_" + "KEY=/home/u/.ssh/id_ed25519_deploy",
-            "NEXT_PUBLIC_CLERK_PUBLISHABLE_" + "KEY=" + body * 3, "VAPID_PUBLIC_" + "KEY=" + body * 3,
-            "TURNSTILE_SITE_" + "KEY=" + body * 3, "max_tokens=" + body * 3, "cache key: user:1234:session:abcd9",
-            "a bea" + "rer token goes in the header", "Authorization: Bea" + "rer YOUR_API_KEY_GOES_HERE_PLEASE",
-            "the task-force-alpha-2026-review-of-everything-notes", "Module.config.a_very_long_identifier_name_here",
-            "red" + "is://cache:6379/0", "MAX_" + "TOKEN=1234567890123456",
-        ]
-        for s in samples:
-            self.assertEqual(self.flagged("a\n%s\n" % s), [], s)
-
     def test_nul_character_blocks(self):
         fs = self.flagged("ok\x00text\n")
         self.assertEqual(len(fs), 1)

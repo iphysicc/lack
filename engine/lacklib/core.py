@@ -66,26 +66,12 @@ MAX_DESCRIPTION = 200
 SECRET_RE = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{16}|sk-proj-[A-Za-z0-9_-]{20}|sk_(live|test)_[A-Za-z0-9_-]{20}"
     r"|polar_oat_[A-Za-z0-9_-]{20}|gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}"
-    r"|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|K00[0-9][A-Za-z0-9+/=]{24}"
+    r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|K00[0-9][A-Za-z0-9+/=]{24}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY|xox[abprs]-[0-9A-Za-z-]{10}|xapp-[0-9A-Za-z-]{10}"
     r"|npm_[A-Za-z0-9]{36}|rk_(live|test)_[A-Za-z0-9]{20}|sk-[A-Za-z0-9]{40,}"
-    # Keys whose body holds dashes (sk-or-v1-...): a digit is required so kebab-case prose stays text.
-    r"|(?<![A-Za-z0-9_-])sk-(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{32,}"
-    r"|(?<![A-Za-z0-9_])(hf_[A-Za-z0-9]{34}|gsk_[A-Za-z0-9]{40}|glpat-[A-Za-z0-9_-]{20})"
-    r"|(?<![A-Za-z0-9_.-])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|ya29\.[A-Za-z0-9_-]{30}"
-    # Discord bot token (base64 of a numeric id, so it opens with M, N or O) and Telegram bot token.
-    r"|(?<![A-Za-z0-9_.-])[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27}"
-    r"|(?<![0-9])[0-9]{8,10}:AA[A-Za-z0-9_-]{33}"
-    r"|[Bb]earer[ \t]+(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{20}"
     r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
     r"|https://discord(app)?\.com/api/webhooks/[0-9]{17,}/[A-Za-z0-9_-]{40}"
-    r"|(postgres(ql)?|mongodb(\+srv)?|rediss?|mysql|mariadb|amqps?)://[^/\s:@]*:[^/\s@]{10,}@"
-    # A pasted env line: an upper-case name ending in KEY, TOKEN, SECRET or PASSWORD, `=`, then a value of
-    # 16+ characters that opens with a letter or digit and holds both. Public names (publishable and site
-    # keys), placeholders (`<value>`, `$VAR`, `$(command)`) and paths stay text.
-    r"|(?<![A-Za-z0-9_])(?![A-Z0-9_]*(?:PUBLIC|PUBLISHABLE|SITE_KEY))[A-Z][A-Z0-9_]*"
-    r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[ \t]*=[ \t]*[\"']?"
-    r"(?=[^\s\"'`]*[0-9])(?=[^\s\"'`]*[A-Za-z])[A-Za-z0-9][^\s\"'`]{15}"
+    r"|(postgres(ql)?|mongodb(\+srv)?|redis|mysql|mariadb|amqps?)://[^/\s:@]+:[^/\s@]{10,}@"
 )
 CONFLICT_RE = re.compile(r"^(<{7,} |>{7,} |={7,}$)")
 # Invisible characters used to hide instructions: zero-width, bidi controls, word joiners, a BOM
