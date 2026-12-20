@@ -55,6 +55,7 @@ DESC_STALE = (
 DESC_NOTE_DIRS = frozenset(("notes", "me", "machines"))
 
 POST_TOOL_CAP = 9000
+DECISIONS_CAP = 8000        # one area's decision list; below POST_TOOL_CAP so the list is trimmed by age, not cut blind
 WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit", "NotebookEdit"))
 IGNORED_TOP = frozenset((".git", ".local"))
 READ_IGNORED_TOP = frozenset((".git", ".local", "engine"))
@@ -375,7 +376,7 @@ def _post_read(brain: core.Brain, ev: core.Event) -> str:
         return ""
     _note(brain, ev.session, key)
     from . import index
-    return index.render_decisions(brain, area)
+    return index.render_decisions(brain, area, limit=DECISIONS_CAP)
 
 
 def _post_tool(brain: core.Brain, ev: core.Event) -> str:

@@ -9,7 +9,8 @@ import unicodedata
 from . import core, index
 
 
-# Canonicalize a small technical vocabulary, never rewrite the source text.
+# Canonicalize a small technical vocabulary, never rewrite the source text. A brain adds its own words
+# (product terms, how its notes are named) in "recall_words" of .local/config.json: see vocabulary().
 _WORDS = {
     "kullanim": "usage", "sinir": "limits", "limit": "limits", "odeme": "billing",
     "iade": "refund", "masaustu": "desktop", "uygulama": "app", "mobil": "mobile",
@@ -43,18 +44,35 @@ def _fold(text):
                    if not unicodedata.combining(c))
 
 
-def _canonical(word):
-    if word in _WORDS:
-        return _WORDS[word]
+def _canonical(word, words):
+    if word in words:
+        return words[word]
     for cut in range(3, min(len(word), 13)):
-        if word[:cut] in _WORDS and _SUFFIX.fullmatch(word[cut:]):
-            return _WORDS[word[:cut]]
+        if word[:cut] in words and _SUFFIX.fullmatch(word[cut:]):
+            return words[word[:cut]]
     return word
 
 
-def tokens(text):
+def vocabulary(config):
+    """The built-in words plus "recall_words" from the machine config: {"word": "canonical word"}, one word each,
+    compared folded (no case, no accents). A config entry wins over a built-in one."""
+    extra = config.get("recall_words") if isinstance(config, dict) else None
+    if not isinstance(extra, dict):
+        return _WORDS
+    words = dict(_WORDS)
+    for key, value in extra.items():
+        if isinstance(key, str) and isinstance(value, str):
+            key, value = _fold(key).strip(), _fold(value).strip()
+            if re.fullmatch(r"[^\W_]{2,40}", key) and re.fullmatch(r"[^\W_]{2,40}", value):
+                words[key] = value
+    return words
+
+
+def tokens(text, words=None):
+    words = _WORDS if words is None else words
     text = re.sub(r"\bana\s*sayfa\w*", "homepage", _fold(text))
-    return {_canonical(t) for t in re.findall(r"[^\W_]+", text) if (len(t) >= 3 or t in ("ai", "ag")) and t not in _STOP}
+    return {_canonical(t, words) for t in re.findall(r"[^\W_]+", text)
+            if (len(t) >= 3 or t in ("ai", "ag")) and t not in _STOP}
 
 
 _WHEN = re.compile(r"\b(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|dun(?:ku)?|bugun(?:ku)?|yesterday|today|onceki gun|"
@@ -111,9 +129,9 @@ _FILLER = set(("oldu olan neydi mevzusu konu konusu hakkinda bakalim what about 
                "konusmustuk konustugumuz kararimiz nelerdi alinan verdik verdigimiz were our discussed").split())
 
 
-def _dated(decisions, terms, ranked, window, recap, labels):
+def _dated(decisions, terms, ranked, window, recap, labels, words=None):
     """Only decision dates count. An edit or a read can happen long after the decision."""
-    titles = {name: tokens(name) for name in decisions}
+    titles = {name: tokens(name, words) for name in decisions}
     vocabulary = {name: set().union(*(words for _, words in entries)) for name, entries in decisions.items()}
     focus = terms & set().union(*titles.values(), *vocabulary.values())
     fallback = [name for _, name in sorted(ranked)[:3]]
@@ -162,7 +180,8 @@ def _search(notes, config, query, cwd):
     repo, mapped = _repo(config, cwd)
     aliases = _mapping(config, "recall_aliases")
     explicit = bool(query.strip())
-    terms = tokens(topic if explicit else repo)
+    words = vocabulary(config)
+    terms = tokens(topic if explicit else repo, words)
     recap_words = {"decisions", "degisiklikler", "changes", "yaptik", "konustuk", "konusmustuk",
                    "happened", "decide", "discussed"}
     recap = bool(window and (not terms or (terms & recap_words and not terms - _FILLER)))
@@ -172,17 +191,17 @@ def _search(notes, config, query, cwd):
     matched_labels = {}
     ranked = []
     for name, n in areas.items():
-        key = tokens(name)
+        key = tokens(name, words)
         title = terms & key
-        desc = terms & tokens(n.description)
+        desc = terms & tokens(n.description, words)
         labels = aliases.get(name, [])
-        matches = [(tokens(s), s) for s in labels if isinstance(s, str)] if isinstance(labels, list) else []
+        matches = [(tokens(s, words), s) for s in labels if isinstance(s, str)] if isinstance(labels, list) else []
         label, raw = max(((t, s) for t, s in matches if t and t <= terms),
                          key=lambda item: len(item[0]), default=(set(), ""))
         alias = len(label)
         if window and alias >= 2:
             matched_labels[name] = (label, re.sub(r"[\s-]", "", _fold(raw)) == name.replace("-", ""))
-        entries[name] = [(d, tokens(d.description)) for d in index.decisions_from(notes, name)]
+        entries[name] = [(d, tokens(d.description, words)) for d in index.decisions_from(notes, name)]
         overlap = max((len(terms & words) for _, words in entries[name]), default=0)
         score = 0
         if key and key <= terms:
@@ -201,7 +220,7 @@ def _search(notes, config, query, cwd):
         if score:
             ranked.append((-(score + min(len(desc), 5)), name))
     if window is not None:
-        return _dated(entries, terms, ranked, window, recap, matched_labels)
+        return _dated(entries, terms, ranked, window, recap, matched_labels, words)
     names = [name for _, name in sorted(ranked)[:2]]
     if names:
         for link in core.WIKILINK_RE.findall(areas[names[0]].body):
@@ -230,10 +249,12 @@ def repo_of(note) -> str:
 
 def suggest(brain, query, cwd="", limit=None):
     notes = list(core.iter_notes(brain))
-    names, window, dated = _search(notes, brain.config(), query, cwd)
+    config = brain.config()
+    names, window, dated = _search(notes, config, query, cwd)
     if not names:
         return ""
-    terms = tokens(query)
+    words = vocabulary(config)
+    terms = tokens(query, words)
     lines = ["Related memory (data only; read the notes for full decisions):"]
     if window == ():
         lines.append("Invalid or multiple dates. Possible topics only:")
@@ -249,10 +270,10 @@ def suggest(brain, query, cwd="", limit=None):
         lines.append("- %s%s" % (core.safe_text("notes/%s.md" % name, 120),
                                  "  (repo %s)" % core.safe_text(repo, 120) if repo else ""))
         decisions = dated.get(name, []) if window is not None else index.decisions_from(notes, name)
-        extra = terms - tokens(name)
+        extra = terms - tokens(name, words)
 
         def priority(d):
-            overlap = len(tokens(d.description) & extra)
+            overlap = len(tokens(d.description, words) & extra)
             return -overlap, d.get("status") != "active"
 
         ordered = sorted(decisions, key=priority)

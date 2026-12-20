@@ -172,6 +172,21 @@ class Quality(Base):
                 with self.subTest(query=query):
                     self.assertEqual(self.names(query)[:1], [name])
 
+    def test_recall_words_from_the_machine_config(self):
+        self.good_note("ledger", desc="Invoices and the ledger")
+        self.good_note("gateway", desc="Edge gateway")
+        self.assertEqual(self.names("defter kayıtları"), [])
+        self.write(".local/config.json", json.dumps({"recall_words": {
+            "defter": "ledger", "Kapı": "gateway", "kullanim": "gateway",      # folded; overrides a built-in word
+            "two words": "ledger", "x": "ledger", "bad": 7, "kod": "not one word"}}))
+        self.assertEqual(self.names("defter kayıtları")[:1], ["ledger"])
+        self.assertEqual(self.names("defterlerimizde ne var")[:1], ["ledger"])      # inflections resolve too
+        self.assertEqual(self.names("kapının ayarı")[:1], ["gateway"])
+        self.assertEqual(self.names("kullanım")[:1], ["gateway"])
+        self.assertEqual(recall.vocabulary({"recall_words": {"kod": "not one word"}})["kod"], "code")
+        self.assertIs(recall.vocabulary({"recall_words": ["defter"]}), recall._WORDS)
+        self.assertNotIn("defter", recall._WORDS)                                    # the built-in map is not mutated
+
     def dated_notes(self):
         self.good_note("alpha")
         self.good_note("beta")

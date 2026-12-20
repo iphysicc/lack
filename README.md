@@ -86,9 +86,13 @@ Example config entries
 ```json
 {
   "recall_repos": {"~/mobile/client": "mobile", "~/web/client": "website"},
-  "recall_aliases": {"mobile": ["android app", "telefon uygulaması"]}
+  "recall_aliases": {"mobile": ["android app", "telefon uygulaması"]},
+  "recall_words": {"defter": "ledger", "provider": "upstreams"}
 }
 ```
+
+`recall_words` adds single words to the built-in vocabulary: the word on the left counts as the word
+on the right, also in its inflected forms, so a term your notes spell differently still finds them.
 
 Keep private examples in `.local/recall-cases.json`. Run `lack recall --test` to check the first
 result for each example and every exact note name. Use a null expectation for an unrelated query.

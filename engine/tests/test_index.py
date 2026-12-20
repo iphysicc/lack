@@ -126,6 +126,29 @@ class DecisionTests(IndexBase):
             "- active 2026-11-28-subagents — Use sonnet\n"
             "- REJECTED 2026-11-20-vector — No vectors"))
 
+    def test_render_decisions_over_the_limit_keeps_rejected_and_newest(self):
+        for day in range(1, 21):
+            self.decision("2026-11-%02d-kept-%d" % (day, day), "active", "code", "Active choice %d " % day + "x" * 60)
+        self.decision("2026-10-01-oldest-rejection", "rejected", "code", "Rejected: the idea that must not return")
+        full = index.render_decisions(self.brain, "code")
+        self.assertEqual(index.render_decisions(self.brain, "code", limit=len(full)), full)
+        out = index.render_decisions(self.brain, "code", limit=1200)
+        self.assertLessEqual(len(out), 1200)
+        self.assertIn("2026-10-01-oldest-rejection", out)          # older than every active one, still shown
+        self.assertIn("2026-11-20-kept-20", out)                   # the newest active ones stay
+        self.assertNotIn("2026-11-01-kept-1 ", out)                # the oldest active ones go first
+        self.assertIn("older decisions not shown (oldest active first); all of them: lack decisions code", out)
+        hidden = int(out.rsplit("+", 1)[1].split(" ", 1)[0])
+        self.assertEqual(out.count("\n- "), 21 - hidden)
+
+    def test_render_decisions_drops_old_rejections_only_when_nothing_else_is_left(self):
+        for day in range(1, 11):
+            self.decision("2026-11-%02d-no-%d" % (day, day), "rejected", "code", "Rejected: idea %d " % day + "x" * 60)
+        out = index.render_decisions(self.brain, "code", limit=700)
+        self.assertLessEqual(len(out), 700)
+        self.assertIn("2026-11-10-no-10", out)
+        self.assertNotIn("2026-11-01-no-1 ", out)
+
     def test_render_decisions_empty(self):
         self.assertEqual(index.render_decisions(self.brain, "nothing"), "")
 
