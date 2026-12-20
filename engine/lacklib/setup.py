@@ -82,6 +82,7 @@ def settings_fragment(brain: core.Brain) -> dict:
             "Stop": [entry("stop", 45)],
             "PostToolUse": [entry("post-tool", 15, POST_TOOL_MATCHER)],
             "PreCompact": [entry("pre-compact", 10)],
+            "UserPromptSubmit": [entry("prompt", 10)],
         },
     }
 

@@ -41,7 +41,8 @@ class SettingsFragmentTests(unittest.TestCase):
 
     def test_fragment_has_no_guard_and_no_session_end(self):
         hooks = setup.settings_fragment(self.brain)["hooks"]
-        self.assertEqual(sorted(hooks), ["PostToolUse", "PreCompact", "SessionStart", "Stop"])
+        self.assertEqual(sorted(hooks), ["PostToolUse", "PreCompact", "SessionStart", "Stop", "UserPromptSubmit"])
+        self.assertTrue(hooks["UserPromptSubmit"][0]["hooks"][0]["command"].endswith("engine/lack hook prompt"))
         self.assertNotIn("bash-guard", json.dumps(hooks))
 
     def test_doctor_clean(self):

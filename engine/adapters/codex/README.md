@@ -10,6 +10,7 @@ this directory belongs to (`engine/lack hook <event> --normalized`).
 | PostToolUse (`Bash`, `apply_patch`) | `apply_patch` becomes one Write event per file. The engine handles shell reads in the same Bash event for all three adapters. |
 | Stop | Sync: commit and push the brain. |
 | PreCompact | As in Claude Code. |
+| UserPromptSubmit | Recall on what the user typed: note names and their closest decisions as `additionalContext`, once per note and session. A subagent's prompt (`agent_id` set) is skipped. |
 
 The installer sets Codex's `additionalContextLimit` for SessionStart to 4096 tokens. Codex displays a preview
 and a path to the full output when it exceeds that limit. The adapter sends the complete rules and index after
@@ -47,3 +48,4 @@ change the hash. Run `install.py` again when `install.py --check` reports a chan
 
 Payload shapes; plain-stdout SessionStart context; PostToolUse `additionalContext`; exit 2 continues Stop; untrusted hooks are skipped silently; the trust hash ignores script content;
 a symlinked `AGENTS.md` and symlinked skills load. Not verified: interactive TUI and app-server (remote control) sessions.
+UserPromptSubmit (2026-12-20): the input and output shapes come from the schema inside the codex-cli 0.177.3 binary (`prompt`, `session_id`, `cwd`, optional `agent_id`; `hookSpecificOutput.additionalContext`), not from a live run.

@@ -29,6 +29,7 @@ directory instead of symlinking it, set `LACK_HOME`; without it the plugin falls
 - No PreCompact or SessionEnd hooks in Antigravity: persist decisions to the brain during long sessions. The
   pre-compact reminder never runs here.
 - Repo `CLAUDE.md` files are not auto-loaded: read them when entering a repo.
+- No recall pointers on a user message (Claude Code and Codex have them): no Antigravity hook is known to carry the prompt text. Run `lack recall <topic>` yourself.
 - Hook output is queued and shown on the next model call, not at the tool call itself.
 
 ## Not verified live

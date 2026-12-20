@@ -186,6 +186,50 @@ class PostRead(Base):
         self.assertIn("Use the blue one", out.context)
 
 
+class Prompt(Base):
+    def setUp(self):
+        super().setUp()
+        self.good_note("billing", desc="Billing, refunds and checkout")
+        self.good_note("gateway", desc="Edge gateway")
+        self.write("decisions/2026-11-01-no-crypto.md", decision_text(
+            "2026-11-01-no-crypto", "billing", "Rejected: crypto refunds", "rejected"))
+        self.write("decisions/2026-11-02-own-call.md", decision_text(
+            "2026-11-02-own-call", "billing", "Rejected: a billing cache", "rejected").replace(
+                "source: owner", "source: agent"))
+
+    def ask(self, text, session="s1"):
+        return hooks.handle(self.brain, self.ev("prompt", session=session, prompt=text)).context
+
+    def test_a_prompt_gets_pointers_once_per_session_and_never_note_text(self):
+        out = self.ask("ödeme ve iade akışı nasıl çalışıyordu")
+        self.assertIn("notes/billing.md", out)
+        self.assertIn("REJECTED `Rejected: crypto refunds`", out)
+        self.assertIn("REJECTED by agent `Rejected: a billing cache`", out)
+        self.assertNotIn("gateway", out)
+        self.assertLessEqual(len(out), hooks.PROMPT_CAP)
+        self.assertEqual(self.ask("billing refunds again"), "")            # already pointed to in this session
+        self.assertIn("notes/billing.md", self.ask("billing refunds", session="s2"))
+
+    def test_silence_for_unrelated_text_commands_read_notes_and_the_switch(self):
+        self.assertEqual(self.ask("bugün hava nasıl"), "")
+        self.assertEqual(self.ask("/billing refunds"), "")
+        self.assertEqual(self.ask(""), "")
+        self.post("Read", file_path=str(self.root / "notes" / "gateway.md"), session="s3")
+        self.assertEqual(self.ask("edge gateway", session="s3"), "")         # the session read that note itself
+        self.write(".local/config.json", '{"prompt_recall": false}')
+        self.assertEqual(self.ask("billing refunds", session="s4"), "")
+
+    def test_rendered_for_claude_as_prompt_context(self):
+        ev = core.Event.from_claude({"hook_event_name": "UserPromptSubmit", "session_id": "s5",
+                                     "prompt": "billing refunds " + "x" * 5000})
+        self.assertEqual((ev.name, len(ev.prompt)), ("prompt", core.PROMPT_MAX))
+        out = json.loads(hooks.render_for(ev, hooks.handle(self.brain, ev)))["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "UserPromptSubmit")
+        self.assertIn("notes/billing.md", out["additionalContext"])
+        quiet = core.Event.from_claude({"hook_event_name": "UserPromptSubmit", "session_id": "s6", "prompt": "hi"})
+        self.assertEqual(hooks.render_for(quiet, hooks.handle(self.brain, quiet)), "")
+
+
 class Stop(Base):
     def secret_note(self, name):
         secret = "sk-ant-" + "A" * 24

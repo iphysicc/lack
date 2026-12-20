@@ -30,7 +30,7 @@ MARK = "adapters/codex/hooks/codex-hook.py"
 SKILL_EXCLUDE = ["codex-agent", "antigravity-agent"]
 EVENTS = [  # (event, matcher, timeout)
     ("SessionStart", None, 60), ("PostToolUse", "Bash|apply_patch", 30),
-    ("Stop", None, 45), ("PreCompact", None, 15),
+    ("Stop", None, 45), ("PreCompact", None, 15), ("UserPromptSubmit", None, 10),
 ]
 
 

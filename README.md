@@ -6,7 +6,8 @@ The folder is also an Obsidian vault, so you can read it like a wiki.
 
 ## What it does that a CLAUDE.md file doesn't
 
-- **Decisions don't come back.** Every decision lives in its own file, active or rejected. When an agent opens a topic's note, it sees that topic's decisions, so an idea you rejected last month isn't pitched again.
+- **Decisions don't come back.** Every decision lives in its own file, active or rejected. When an agent opens a topic's note, it sees that topic's decisions, so an idea you rejected last month isn't pitched again. A rejection the agent recorded on its own is shown as `REJECTED by agent`, so it is never mistaken for yours.
+- **Your message finds the note.** When you type a message, the engine runs recall on it and adds the matching note names and their closest decisions (pointers of at most 850 characters, never note text; once per note and session; nothing when nothing matches). Turn it off with `"prompt_recall": false` in `.local/config.json`.
 - **Plain git sync.** When a session ends, every changed brain file is committed, `origin/main` is merged and the result is pushed. A conflict aborts the merge and names the files. A file with a secret-looking line, a conflict marker or invisible characters is never committed until it is cleaned.
 - **Writes are linted.** Frontmatter, dead `[[links]]`, stale `verified` dates, undated open items, secret-looking lines and invisible characters are all reported to the agent right after it writes.
 - **Corrections become rules.** `lack corrections` finds moments in past sessions where you corrected the agent, as candidate rules.

@@ -56,6 +56,7 @@ DESC_NOTE_DIRS = frozenset(("notes", "me", "machines"))
 
 POST_TOOL_CAP = 9000
 DECISIONS_CAP = 8000        # one area's decision list; below POST_TOOL_CAP so the list is trimmed by age, not cut blind
+PROMPT_CAP = 850            # the recall hint added to a user prompt: note names and a few decisions, never note text
 WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit", "NotebookEdit"))
 IGNORED_TOP = frozenset((".git", ".local"))
 READ_IGNORED_TOP = frozenset((".git", ".local", "engine"))
@@ -379,6 +380,23 @@ def _post_read(brain: core.Brain, ev: core.Event) -> str:
     return index.render_decisions(brain, area, limit=DECISIONS_CAP)
 
 
+def _prompt(brain: core.Brain, ev: core.Event) -> str:
+    """Recall on what the user just typed: the notes it names and their closest decisions, as pointers. Silent when
+    nothing matches, for a slash command, and for a note this session already read or was pointed to. Off with
+    `"prompt_recall": false` in .local/config.json."""
+    text = ev.prompt.strip()
+    if not text or text.startswith("/") or brain.config().get("prompt_recall") is False:
+        return ""
+    rows = core.read_trace(brain, ev.session)
+    seen = {v.split(":", 1)[1] for _, k, v in rows if k == "note" and v.startswith(("area:", "prompt:"))}
+    from . import recall
+    shown: List[str] = []
+    hint = recall.suggest(brain, text, "", limit=PROMPT_CAP, skip=seen, shown=shown)
+    for name in shown:
+        _note(brain, ev.session, "prompt:" + name)
+    return hint
+
+
 def _post_tool(brain: core.Brain, ev: core.Event) -> str:
     tool = ev.tool
     if tool == "Read":
@@ -493,6 +511,8 @@ def _handle(brain: core.Brain, ev: core.Event) -> HookOutput:
             return HookOutput(context=_cap(_post_tool(brain, ev)))
         if name == "stop":
             return _stop(brain, ev)
+        if name == "prompt":
+            return HookOutput(context=_cap(_prompt(brain, ev), PROMPT_CAP))
         return HookOutput()
     except Exception as e:  # noqa: BLE001
         return HookOutput(context="lack hook %s failed: %s: %s" % (_clean(ev.name, 40), type(e).__name__, _clean(e, 200)))
@@ -508,4 +528,7 @@ def render_for(ev: core.Event, out: HookOutput, normalized: bool = False) -> str
     if ev.name == "post-tool" and out.context:
         return json.dumps({"hookSpecificOutput": {
             "hookEventName": "PostToolUse", "additionalContext": _cap(out.context)}})
+    if ev.name == "prompt" and out.context:
+        return json.dumps({"hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit", "additionalContext": _cap(out.context, PROMPT_CAP)}})
     return ""

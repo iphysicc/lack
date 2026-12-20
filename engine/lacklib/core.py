@@ -59,6 +59,7 @@ BUDGET_INDEX_LINES = 180
 BUDGET_NOTE = 12_000
 BUDGET_SKILL = 12_000
 MAX_DESCRIPTION = 200
+PROMPT_MAX = 2000           # characters of a user prompt the engine keeps for recall; the rest is never read
 
 # ---------------------------------------------------------------- scanners
 
@@ -426,7 +427,7 @@ def visible_on_this_machine(brain: Brain, rel: str) -> bool:
 @dataclass
 class Event:
     """Harness-neutral hook input. Claude Code and Antigravity adapters both produce this."""
-    name: str                       # session-start, post-tool, stop, pre-compact, session-end
+    name: str                       # session-start, post-tool, stop, pre-compact, prompt, session-end
     session: str = ""
     cwd: str = ""
     source: str = ""                # session-start: startup | resume | clear | compact
@@ -437,11 +438,12 @@ class Event:
     stop_active: bool = False       # stop: the harness is already continuing because of a stop hook
     agent: str = "claude"           # which harness produced the event
     budget: float = 0               # seconds the harness gives its hooks for sync work; 0 = the engine's default
+    prompt: str = ""                # prompt: what the user just typed
 
     @staticmethod
     def from_claude(data: dict) -> "Event":
         names = {"SessionStart": "session-start", "PostToolUse": "post-tool", "Stop": "stop",
-                 "PreCompact": "pre-compact", "SessionEnd": "session-end"}
+                 "PreCompact": "pre-compact", "SessionEnd": "session-end", "UserPromptSubmit": "prompt"}
         ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
         return Event(
             name=names.get(str(data.get("hook_event_name", "")), str(data.get("hook_event_name", ""))),
@@ -453,12 +455,14 @@ class Event:
             command=str(ti.get("command", "")),
             skill=str(ti.get("skill", "")),
             stop_active=bool(data.get("stop_hook_active", False)),
+            prompt=str(data.get("prompt") or "")[:PROMPT_MAX],
         )
 
     @staticmethod
     def from_normalized(data: dict) -> "Event":
-        keys = ("name", "session", "cwd", "source", "tool", "file_path", "command", "skill", "agent")
+        keys = ("name", "session", "cwd", "source", "tool", "file_path", "command", "skill", "agent", "prompt")
         ev = Event(**{k: str(data.get(k, "")) for k in keys if k in data})
+        ev.prompt = ev.prompt[:PROMPT_MAX]
         ev.session = re.sub(r"[^A-Za-z0-9_-]", "", ev.session)
         ev.stop_active = str(data.get("stop_active", "")).lower() in ("1", "true")
         try:

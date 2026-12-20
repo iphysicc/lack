@@ -149,6 +149,14 @@ class DecisionTests(IndexBase):
         self.assertIn("2026-11-10-no-10", out)
         self.assertNotIn("2026-11-01-no-1 ", out)
 
+    def test_an_agents_own_rejection_is_labelled_as_such(self):
+        self.decision("2026-11-20-owner", "rejected", "code", "Rejected: vectors")
+        self.note("decisions/2026-11-21-agent.md", "2026-11-21-agent", "Rejected: a cache",
+                  extra="status: rejected\narea: code\nsource: agent\n")
+        out = index.render_decisions(self.brain, "code")
+        self.assertIn("- REJECTED by agent 2026-11-21-agent", out)
+        self.assertIn("- REJECTED 2026-11-20-owner", out)
+
     def test_render_decisions_empty(self):
         self.assertEqual(index.render_decisions(self.brain, "nothing"), "")
 

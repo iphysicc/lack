@@ -247,10 +247,12 @@ def repo_of(note) -> str:
     return m.group(1)
 
 
-def suggest(brain, query, cwd="", limit=None):
+def suggest(brain, query, cwd="", limit=None, skip=(), shown=None):
+    """`skip` names are left out (already shown this session); `shown`, a list, receives the names printed."""
     notes = list(core.iter_notes(brain))
     config = brain.config()
     names, window, dated = _search(notes, config, query, cwd)
+    names = [name for name in names if name not in skip]
     if not names:
         return ""
     words = vocabulary(config)
@@ -284,13 +286,19 @@ def suggest(brain, query, cwd="", limit=None):
             selected[-1] = next((d for d in ordered if d.get("status") == "rejected"), selected[-1])
         for d in selected:
             date = d.stem[:10] + " " if window else ""
-            lines.append("  %s%s %s" % (date, d.get("status").upper(), core.safe_text(d.description, core.MAX_DESCRIPTION)))
+            label = index.decision_label(d)
+            lines.append("  %s%s %s" % (date, "ACTIVE" if label == "active" else label,
+                                       core.safe_text(d.description, core.MAX_DESCRIPTION)))
     if limit is not None and len("\n".join(lines)) > limit:
         for i in range(len(lines) - 1, 0, -1):
             text = "\n".join(lines[:i] + ["+%d more lines" % (len(lines) - i)])
             if len(text) <= limit:
+                if shown is not None:
+                    shown.extend(name for name in names if any(("notes/%s.md" % name) in x for x in lines[:i]))
                 return text
         return ""
+    if shown is not None:
+        shown.extend(names)
     return "\n".join(lines)
 
 

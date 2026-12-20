@@ -4,7 +4,8 @@
 Codex sends Claude Code-shaped payloads (session_id, cwd, hook_event_name, tool_name, tool_input.command), with
 two differences this adapter covers: file edits arrive as `apply_patch` (the patch text in tool_input.command, no
 file_path), and there is no Read tool (reads are shell commands). Codex reads hook output like Claude Code:
-plain stdout from SessionStart is context, `hookSpecificOutput.additionalContext` from PostToolUse is context,
+plain stdout from SessionStart is context, `hookSpecificOutput.additionalContext` from PostToolUse and
+UserPromptSubmit is context,
 exit 2 + stderr continues a Stop.
 
 Codex runs a hook only while its definition in hooks.json is trusted (hash in config.toml `[hooks.state]`);
@@ -186,8 +187,23 @@ def simple(event):
     return run
 
 
+def prompt(data):
+    """UserPromptSubmit: the engine's recall pointers for what the user typed. A subagent's prompt (agent_id set) was
+    written by an agent and is skipped; anything but a recall hint (a timeout note, an error) is dropped."""
+    text = str(data.get("prompt") or "")
+    if not text.strip() or data.get("agent_id") or data.get("agent_type"):
+        return 0
+    ctx, _, _ = run_engine(brain_root(), "prompt", {
+        "name": "prompt", "session": session_id(data), "cwd": str(data.get("cwd") or ""), "agent": "codex",
+        "prompt": text[:2000]}, timeout=8)
+    if ctx.strip().startswith("Related memory"):
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                            "additionalContext": ctx.strip()}}, ensure_ascii=False))
+    return 0
+
+
 HANDLERS = {"SessionStart": session_start, "PostToolUse": post_tool, "Stop": stop,
-            "PreCompact": simple("pre-compact")}
+            "PreCompact": simple("pre-compact"), "UserPromptSubmit": prompt}
 
 
 def main():

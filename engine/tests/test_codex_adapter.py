@@ -111,6 +111,26 @@ class SessionStart(Base):
         self.assertEqual(self.hook("SessionStart", None, raw="nope")[0], 0)
 
 
+class UserPrompt(Base):
+    def ask(self, text, **kw):
+        code, out, _ = self.hook("UserPromptSubmit", self.payload(prompt=text, **kw))
+        self.assertEqual(code, 0)
+        return json.loads(out)["hookSpecificOutput"] if out.strip() else {}
+
+    def test_prompt_gets_recall_pointers_and_a_subagent_prompt_does_not(self):
+        self.write("notes/billing.md", note_text("billing", "Billing, refunds and checkout"))
+        out = self.ask("billing refunds please")
+        self.assertEqual(out["hookEventName"], "UserPromptSubmit")
+        self.assertIn("notes/billing.md", out["additionalContext"])
+        self.assertEqual(self.ask("billing refunds please"), {})                    # once per session
+        self.assertEqual(self.ask("billing refunds", session_id="s-2", agent_id="worker-1"), {})
+        self.assertEqual(self.ask("what a nice day", session_id="s-3"), {})
+
+    def test_install_registers_the_prompt_hook(self):
+        inst = load("codex_install_prompt", ADAPTER / "install.py")
+        self.assertIn("UserPromptSubmit", inst.wanted_hooks())
+
+
 class NoGuard(Base):
     def test_pre_tool_use_is_not_handled_and_never_blocks(self):
         p = self.payload(tool_name="Bash", tool_input={"command": "git push --force origin main"})
@@ -208,13 +228,13 @@ class Install(unittest.TestCase):
     def test_merge_keeps_foreign_hooks_and_replaces_ours(self):
         foreign = {"hooks": [{"type": "command", "command": "echo mine"}]}
         stale = {"hooks": [{"type": "command", "command": "python3 /old/engine/adapters/codex/hooks/codex-hook.py Stop"}]}
-        merged = self.inst.merged_hooks({"x": 1, "hooks": {"Stop": [stale, foreign], "UserPromptSubmit": [foreign]}})
+        merged = self.inst.merged_hooks({"x": 1, "hooks": {"Stop": [stale, foreign], "SubagentStop": [foreign]}})
         self.assertEqual(merged["x"], 1)
         self.assertEqual(merged["hooks"]["Stop"][1:], [foreign])
         self.assertNotIn("/old/", json.dumps(merged))
-        self.assertEqual(merged["hooks"]["UserPromptSubmit"], [foreign])
+        self.assertEqual(merged["hooks"]["SubagentStop"], [foreign])
         self.assertEqual(self.inst.merged_hooks(merged), merged)                 # idempotent
-        self.assertEqual(set(merged["hooks"]) - {"UserPromptSubmit"}, {e for e, _, _ in self.inst.EVENTS})
+        self.assertEqual(set(merged["hooks"]) - {"SubagentStop"}, {e for e, _, _ in self.inst.EVENTS})
 
     def test_windows_hook_upgrade_and_second_install(self):
         path = r"D:\test root\engine\adapters\codex\hooks\codex-hook.py"

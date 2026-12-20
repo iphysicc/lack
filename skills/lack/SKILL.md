@@ -64,7 +64,7 @@ metadata:
 What was decided, why, and what would reopen it.
 ```
 - `status`: `active`, `rejected` (an idea that must not be proposed again) or `superseded`. A rejected decision's `description` starts with `Rejected:` and names the idea that must not come back, never the choice that was kept: it is shown as `REJECTED <name> — <description>`.
-- `area`: a note name, `global`, or `lack`. `source`: `owner` (the owner decided) or `agent` (your own call).
+- `area`: a note name, `global`, or `lack`. `source`: `owner` (the owner decided) or `agent` (your own call). Be exact: listings show an agent's rejection as `REJECTED by agent`, and only `owner` may be quoted as the owner's decision.
 - To change a decision, write the new file with `supersedes: <old name>` (comma-separated names for multiple predecessors). Set each old file to `status: superseded` with `superseded_by: <new name>`. Preserve any parts that still apply.
 - If an active decision retires a feature across areas, add `retires: feature name, older name` under metadata. Use specific phrases. Full checks flag other active decision descriptions mentioning those phrases. Review the matches before changing anything.
 - Record a decision only when it constrains future work. Small reversible choices go nowhere.
