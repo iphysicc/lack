@@ -63,8 +63,11 @@ PROMPT_MAX = 2000           # characters of a user prompt the engine keeps for r
 
 # ---------------------------------------------------------------- scanners
 
-# Lines that must never be committed. Shared by `check` and `sync`.
-SECRET_RE = re.compile(
+# Lines that must never be committed. Shared by `check` and `sync`. Matched one line at a time; every
+# repetition is anchored or bounded so a long line stays fast.
+
+# Fixed-prefix tokens and the older shapes.
+_SECRET_PREFIXED = (
     r"sk-ant-[A-Za-z0-9_-]{16}|sk-proj-[A-Za-z0-9_-]{20}|sk_(live|test)_[A-Za-z0-9_-]{20}"
     r"|polar_oat_[A-Za-z0-9_-]{20}|gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}"
     r"|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|K00[0-9][A-Za-z0-9+/=]{24}"
@@ -81,13 +84,97 @@ SECRET_RE = re.compile(
     r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
     r"|https://discord(app)?\.com/api/webhooks/[0-9]{17,}/[A-Za-z0-9_-]{40}"
     r"|(postgres(ql)?|mongodb(\+srv)?|rediss?|mysql|mariadb|amqps?)://[^/\s:@]*:[^/\s@]{10,}@"
-    # A pasted env line: an upper-case name ending in KEY, TOKEN, SECRET or PASSWORD, `=`, then a value of
-    # 16+ characters that opens with a letter or digit and holds both. Public names (publishable and site
-    # keys), placeholders (`<value>`, `$VAR`, `$(command)`) and paths stay text.
-    r"|(?<![A-Za-z0-9_])(?![A-Z0-9_]*(?:PUBLIC|PUBLISHABLE|SITE_KEY))[A-Z][A-Z0-9_]*"
+)
+# A pasted env line: an upper-case name ending in KEY, TOKEN, SECRET or PASSWORD, `=`, then a value of
+# 16+ characters that opens with a letter or digit and holds both. Public names (publishable and site
+# keys), placeholders (`<value>`, `$VAR`, `$(command)`) and paths stay text.
+_SECRET_ENV_LINE = (
+    r"(?<![A-Za-z0-9_])(?![A-Z0-9_]*(?:PUBLIC|PUBLISHABLE|SITE_KEY))[A-Z][A-Z0-9_]*"
     r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[ \t]*=[ \t]*[\"']?"
     r"(?=[^\s\"'`]*[0-9])(?=[^\s\"'`]*[A-Za-z])[A-Za-z0-9][^\s\"'`]{15}"
 )
+
+# More provider tokens. Minimum body lengths keep prose and identifiers out.
+_SECRET_PROVIDERS = (
+    r"(?<![A-Za-z0-9_-])(?:whsec_[A-Za-z0-9+/]{24}|GOCSPX-[A-Za-z0-9_-]{24}|sb_secret_[A-Za-z0-9_-]{20}"
+    r"|sbp_[a-f0-9]{40}|xai-[A-Za-z0-9]{40}|r8_[A-Za-z0-9]{30}|nvapi-[A-Za-z0-9_-]{40}"
+    r"|dckr_pat_[A-Za-z0-9_-]{20}|dop_v1_[a-f0-9]{64}|shpat_[a-fA-F0-9]{32}|pypi-AgEI[A-Za-z0-9_-]{50}"
+    r"|AGE-SECRET-KEY-1[0-9A-Z]{50}|SK[0-9a-f]{32}(?![A-Za-z0-9_])|lin_api_[A-Za-z0-9]{32}"
+    r"|ntn_[0-9]{9}[A-Za-z0-9]{30}|sntrys_[A-Za-z0-9+/=_-]{40}"
+    # Old Notion secrets: exactly 43 characters with a digit and a capital.
+    r"|secret_(?=[A-Za-z]{0,42}[0-9])(?=[a-z0-9]{0,42}[A-Z])[A-Za-z0-9]{43}(?![A-Za-z0-9_]))"
+    r"|hooks\.slack\.com/services/T[A-Z0-9]{6,20}/B[A-Z0-9]{6,20}/[A-Za-z0-9]{20}"
+)
+
+# Password in a URL of any scheme, unless it is a placeholder or a variable.
+_SECRET_URL = (
+    r"://[^/\s:@\"'`]{0,128}:"
+    r"(?![$<{\[%*]|(?i:[a-z_-]{0,32}(?:password|passwd|secret|token)[a-z_-]{0,32}|pass|x+|\.+"
+    r"|changeme|your[a-z0-9_-]{0,32})@)"
+    r"[^/\s@\"'`<>]{8,256}@[A-Za-z0-9\[]"
+    # Secrets in a query string, and Azure storage keys.
+    r"|[?&](?i:access_token|refresh_token|client_secret|token|sig|signature|x-amz-signature|api[_-]?key"
+    r"|secret|password)=(?!(?i:your|example|x{4}))(?=[A-Za-z._~%+/=-]{0,256}[0-9])"
+    r"(?=[0-9._~%+/=-]{0,256}[A-Za-z])[A-Za-z0-9][A-Za-z0-9._~%+/=-]{15}"
+    r"|AccountKey=[A-Za-z0-9+/]{40}"
+)
+
+_SECRET_HEADERS = (
+    r"(?i:authorization)[\"']?[ \t]{0,8}[:=][ \t]{0,8}[\"']?(?:"
+    r"(?i:basic)[ \t]{1,8}(?![A-Za-z]{0,32}(?i:base64))"
+    r"(?=[A-Za-z0-9+/]{0,256}?(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9+/]{12}"
+    r"|(?i:token)[ \t]{1,8}(?=[A-Za-z_.-]{0,256}[0-9])[A-Za-z0-9_.-]{20})"
+)
+
+# A password given on a command line. The value needs 8+ characters with a digit or a symbol, so the word
+# after a flag in a sentence stays text; placeholders, variables and paths are skipped.
+_ARG_SECRET = (
+    r"(?![$<{\[%*~/.-]|(?i:[a-z_-]{0,32}(?:password|passwd|secret|token)[a-z_-]{0,32}|x+|changeme"
+    r"|your[\w-]{0,32})(?![^\s\"'`;|&)\\]))"
+    r"(?=[^\s\"'`]{0,128}?[0-9!@#%^&*+=])[^\s\"'`]{8}"
+)
+_SAME_COMMAND = r"[^\n|;&]{0,200}?[ \t]"
+_SECRET_COMMANDS = (
+    r"(?:\bcurl\b[^\n]{0,200}?[ \t](?:-[A-Za-z]{0,6}u|--user)[ \t=]{0,4}[\"']?[^\s:\"'`$<{]{1,64}:"
+    r"|\bsshpass[ \t]{1,8}-p[ \t]{0,4}[\"']?"
+    r"|\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b" + _SAME_COMMAND + r"-p[\"']?"
+    r"|\bdocker[ \t]{1,8}login\b" + _SAME_COMMAND + r"-p[ \t]{0,4}[\"']?"
+    r"|\bredis-cli\b" + _SAME_COMMAND + r"(?:-a|--pass)[ \t]{1,8}[\"']?"
+    r"|(?<![A-Za-z0-9-])--password(?:=|[ \t]{1,8})[\"']?)"
+    + _ARG_SECRET
+)
+
+# An assignment in any case, with `=` or `:`: a name ending in key, token, secret, password (or the
+# Turkish words for it) and a value of 16+ characters holding a letter and a digit. Kept narrow because
+# notes are prose: public and lookup-key names, placeholders, paths, URLs, variables, env var names,
+# dotted code references, file names and lower-case slugs stay text. Shorter passwords are out of scope.
+_VALUE_END = r"(?![^\s\"'`,;)}\]<])"
+_SECRET_ASSIGNMENT = (
+    r"(?<![A-Za-z0-9_-])"
+    r"(?![A-Za-z0-9_-]{0,64}?(?i:public|publishable|site_?key|cache|idempotency|primary|foreign|partition|sort))"
+    r"[A-Za-z0-9_\-\u015e\u015f]{0,64}?(?i:key|token|secret|password|passwd|sifre|\u015fifre|parola)"
+    r"[\"']?[ \t]{0,8}[:=][ \t]{0,8}[\"']?"
+    r"(?!(?i:your|example|changeme|replace|dummy|x{4}))"
+    r"(?![A-Z0-9_]{1,128}" + _VALUE_END + r")"                               # an env var NAME
+    r"(?![a-z0-9_.-]{0,128}/)"                                              # a relative path
+    r"(?![^\s\"'`,;]{0,128}\.[A-Za-z][A-Za-z0-9]{0,4}" + _VALUE_END + r")"    # a file name
+    r"(?![A-Za-z_]{1,64}\.[A-Za-z_])"                                       # process.env.NAME
+    r"(?![a-z]{1,32}[0-9]{0,4}(?:[_.-](?:[a-z]{1,32}[0-9]{0,4}|[0-9]{1,8})){1,12}" + _VALUE_END + r")"
+    r"(?=[^\s\"'`0-9]{0,128}[0-9])(?=[^\s\"'`A-Za-z]{0,128}[A-Za-z])"
+    r"[A-Za-z0-9][A-Za-z0-9_+/=!@#$%^&*.~-]{15,256}" + _VALUE_END
+)
+
+# 0x and 64 hex digits is also a transaction or keccak hash: only a line that calls it a key counts.
+_EVM_HEX = r"0x[0-9a-fA-F]{64}(?![0-9a-fA-F])"
+_SECRET_EVM = (
+    r"(?i:priv(?:ate)?[ _-]?key|secret).{0,40}?" + _EVM_HEX
+    + r"|" + _EVM_HEX + r".{0,40}?(?i:priv(?:ate)?[ _-]?key)"
+)
+
+SECRET_RE = re.compile("|".join((
+    _SECRET_PREFIXED, _SECRET_ENV_LINE, _SECRET_PROVIDERS, _SECRET_URL, _SECRET_HEADERS,
+    _SECRET_COMMANDS, _SECRET_ASSIGNMENT, _SECRET_EVM,
+)))
 CONFLICT_RE = re.compile(r"^(<{7,} |>{7,} |={7,}$)")
 # Invisible characters used to hide instructions: zero-width, bidi controls, word joiners, a BOM
 # that is not at file start, soft hyphen, combining grapheme joiner, Hangul fillers, line and

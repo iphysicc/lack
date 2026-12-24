@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -479,6 +480,104 @@ class RepoMapTests(CheckBase):
         self.assertIn(missing_recall, msgs)
         self.assertNotIn("bare-name", msgs)
         self.assertNotFlags("missing-repo", fast=True)
+
+
+class WiderSecretScanTests(unittest.TestCase):
+    """Every fake secret is assembled from pieces so this file itself passes the scan."""
+
+    BODY = "a1B2c3D4e5"
+
+    def hex(self, n):
+        return ("0a1b2c3d" * 20)[:n]
+
+    def pad(self, n):
+        return (self.BODY * 12)[:n]
+
+    def assertFlagged(self, samples):
+        for s in samples:
+            self.assertTrue(core.SECRET_RE.search(s), s[:24])
+
+    def assertText(self, samples):
+        for s in samples:
+            self.assertFalse(core.SECRET_RE.search(s), s)
+
+    def test_url_credentials(self):
+        pw = "Zq8" + "vT3mLp0"
+        self.assertFlagged(["htt" + "ps://deploy:" + pw + "@git.example.com/x.git",
+                            "ft" + "p://u:" + pw + "@10.0.0.1/"])
+        self.assertText(["https://user:pass@host/x", "https://USER:PASSWORD@host", "https://u:<password>@host",
+                         "https://u:$DB_PASS@host", "https://x-access-token:${GH_TOKEN}@github.com/o/r",
+                         "https://u:xxxxxxxxxx@host", "https://u:**********@host", "https://u:...@host",
+                         "https://u:your-password@host", "http://localhost:3000/@vite/client"])
+
+    def test_authorization_headers(self):
+        self.assertFlagged(["Authorization: Ba" + "sic " + "dXNlcjpodW50ZXIy",
+                            "Authorization: to" + "ken " + self.pad(24)])
+        self.assertText(["Authorization: Basic <base64>", "Authorization: Basic authentication",
+                         "Authorization: Basic BASE64ENCODEDCREDENTIALS", "Authorization: token $GH_TOKEN",
+                         "Authorization: token YOUR_PERSONAL_ACCESS_TOKEN"])
+
+    def test_command_line_credentials(self):
+        pw = "hunt" + "er2024x"
+        self.assertFlagged(["cu" + "rl -u admin:" + pw + " https://x", "cu" + "rl -s --user 'admin:" + pw + "' x",
+                            "ssh" + "pass -p " + pw + " ssh h", "mys" + "ql -u root -p" + pw + " db",
+                            "mys" + "qldump --pass" + "word=" + pw, "tool --pass" + "word " + pw,
+                            "docker log" + "in -u me -p " + pw, "redis-" + "cli -a " + pw + " ping"])
+        self.assertText(["curl -u admin:$PASS https://x", "curl -u user:password https://x",
+                         "curl -u <user>:<password> url", "sshpass -p \"$SSH_PASS\" ssh h",
+                         "mysql -u root -p dbname", "mysql -u root -p", "the --password argument is required",
+                         "tool --password-stdin < ~/.secrets/pw1", "docker login -p ${TOKEN_VALUE_1}",
+                         "docker run --user 1000:1000 img", "redis-cli -a \"$REDIS_PASSWORD\" ping"])
+
+    def test_provider_tokens(self):
+        a = self.pad
+        h = self.hex
+        self.assertFlagged([
+            "wh" + "sec_" + a(32), "https://hooks.sl" + "ack.com/services/T" + "0" * 8 + "/B" + "1" * 8 + "/" + a(24),
+            "GOC" + "SPX-" + a(28), "sb_" + "secret_" + a(24), "sb" + "p_" + h(40), "xa" + "i-" + a(80),
+            "r" + "8_" + a(37), "nv" + "api-" + a(64), "dc" + "kr_pat_" + a(27), "do" + "p_v1_" + h(64),
+            "sh" + "pat_" + h(32), "py" + "pi-AgEI" + a(60), "AGE-SECRET" + "-KEY-1" + "Q" * 58,
+            "S" + "K" + h(32), "lin" + "_api_" + a(40), "nt" + "n_" + "1" * 11 + a(35),
+            "sec" + "ret_" + a(43), "snt" + "rys_" + a(60),
+        ])
+        self.assertText(["the whsec_ prefix marks a Stripe webhook secret", "hooks.slack.com/services/T.../B.../...",
+                         "GOCSPX-<value>", "sbp_ tokens", "xai-grok-beta", "r8_model", "nvapi-...", "SK" + "0" * 8,
+                         "secret_santa_list_for_the_whole_office_party_2026", "ntn_ token", "AGE-SECRET-KEY-1..."])
+
+    def test_query_string_and_account_key(self):
+        v = self.pad(24)
+        self.assertFlagged(["https://h/p?access_" + "token=" + v, "https://h/p?a=1&s" + "ig=" + v,
+                            "https://h/p?api_" + "key=" + v, "Account" + "Key=" + self.pad(86) + "=="])
+        self.assertText(["https://h/p?access_token=<token>", "https://h/p?token=$TOKEN",
+                         "https://h/p?sig=YOUR_SIGNATURE_GOES_HERE_1", "https://h/p?page=2&sort=name",
+                         "AccountKey=<key>"])
+
+    def test_assignments(self):
+        v = self.pad(24)
+        self.assertFlagged(["db_pass" + "word=" + v, "api" + 'Key: "' + v + '"', '"api_' + 'key": "' + v + '"',
+                            "client_sec" + "ret: " + v, "par" + "ola: " + v, "\u015fif" + "re = " + v,
+                            "aws_secret_access_" + "key = " + "wJalr7/K3MDENG+bPxRfiCY9"])
+        self.assertText([
+            "set the password: see the vault", "api_key: <value>", "api_key: $API_KEY_FROM_VAULT_1",
+            "api_key: ${UPSTREAM_KEY_2}", "api_key: OPENAI_API_KEY_V2_PROD", "ssh_key: ~/.ssh/id_ed25519",
+            "ssh_key=/home/u/.ssh/id_ed25519", "ssh_key: ./keys/deploy2", "key: keys/prod/server2",
+            "token: https://example.com/oauth2/token", "api_key: `config/keys2`", "`api_key`: see note 12",
+            "secret: process.env.SECRET_V2", "key: settings-2026-profile-v2", "secret: rotate-every-90-days",
+            "cache_key: " + v, "publishableKey: " + v, "NEXT_PUBLIC_site_key=" + v,
+            "password: short1", "max_tokens: 4096", "key: getKeyFromVault2()",
+        ])
+
+    def test_evm_private_key_needs_its_name(self):
+        h = "0x" + self.hex(64)
+        self.assertFlagged(["Private " + "key: " + h, "priv" + "key " + h, h + " is the private " + "key"])
+        self.assertText(["tx " + h, "keccak hash: " + h, "the secret is out: contract 0x" + self.hex(40)])
+
+    def test_long_lines_finish_quickly(self):
+        start = time.time()
+        for s in ("a" * 5000, "=" * 5000, "a=" * 2500, "key" * 1700, "curl " * 1000, "://a:" * 1000,
+                  "password: " * 500, "a-" * 2500):
+            core.SECRET_RE.search(s)
+        self.assertLess(time.time() - start, 5)
 
 
 class ScanBlockingTests(unittest.TestCase):
