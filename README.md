@@ -88,7 +88,7 @@ A subagent starts with only the prompt it is given, not with the recall pointers
 pack to paste into that prompt. It never includes note text.
 
 In Claude Code the hooks also do this on their own: when the task of a subagent names an area, the subagent starts with
-a pack of at most about 1500 characters. Only area names are kept between the two hooks, never the task text. Turn it off
+a pack of at most about 4000 characters. Only area names are kept between the two hooks, never the task text. Turn it off
 with `"subagent_brief": false` in `.local/config.json`.
 
 To find current decisions by their recorded date, try `lack recall yesterday billing` or

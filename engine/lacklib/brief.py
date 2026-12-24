@@ -100,7 +100,14 @@ def pack(brain: core.Brain, notes: List[core.Note], areas: Sequence[str], max_ch
     if shared or GLOBAL in areas:
         sections.append((GLOBAL, _head(brain, None, GLOBAL), shared))
     fixed = len(HEADER) + sum(len(head) + 2 for _, head, _ in sections)
-    shares = _shares([_size([line for _, line in items]) for _, _, items in sections], max_chars - fixed)
+    needs = [_size([line for _, line in items]) for _, _, items in sections]
+    budget = max(0, max_chars - fixed)
+    if wanted and sections[-1][0] == GLOBAL:
+        # The named areas are what the task is about: global decisions take a quarter at most.
+        last = min(needs[-1], budget // 4)
+        shares = _shares(needs[:-1], budget - last) + [last]
+    else:
+        shares = _shares(needs, budget)
     out = [HEADER]
     for (area, head, items), share in zip(sections, shares):
         body = _trim(items, share, area) or ["(no active or rejected decisions)"]

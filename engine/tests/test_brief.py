@@ -97,6 +97,14 @@ class Trimming(Brief):
         self.assertIn("Beta stays whole", out)
         self.assertIn("Choice number 21", out)
 
+    def test_global_takes_a_quarter_at_most_next_to_a_named_area(self):
+        for day in range(2, 22):
+            self.decision("2026-02-%02d-g" % day, area="global", desc="Everywhere rule %02d %s" % (day, "y" * 60))
+        out = self.text("alpha", max_chars=1600)
+        self.assertLessEqual(len(out), 1600)
+        self.assertGreater(out.count("Choice number"), 2 * out.count("Everywhere rule"))
+        self.assertIn("Everywhere rule 21", out)
+
     def test_default_cap(self):
         out = self.text("alpha")
         self.assertLessEqual(len(out), brief.MAX_CHARS)

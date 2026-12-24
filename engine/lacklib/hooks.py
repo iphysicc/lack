@@ -58,7 +58,7 @@ DESC_NOTE_DIRS = frozenset(("notes", "me", "machines"))
 POST_TOOL_CAP = 9000
 DECISIONS_CAP = 8000        # one area's decision list; below POST_TOOL_CAP so the list is trimmed by age, not cut blind
 PROMPT_CAP = 850            # the recall hint added to a user prompt: note names and a few decisions, never note text
-BRIEF_CAP = 1500            # the decision pack a subagent starts with
+BRIEF_CAP = 4000            # the decision pack a subagent starts with: room for a busy area's active decisions
 BRIEF_WINDOW = 120          # seconds a launch waits for its start
 BRIEF_SKIP = frozenset(("statusline-setup", "output-style-setup",    # harness setup: no brain area
                         "web-fetch"))   # its SubagentStart runs managed hooks only: a launch would wait for nothing
