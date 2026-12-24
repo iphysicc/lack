@@ -56,7 +56,7 @@ class CorrectionsTests(unittest.TestCase):
         c = found[0]
         self.assertEqual(c.session, "1a2b3c4d")
         self.assertEqual(c.project, "-home-x-web")
-        self.assertEqual(c.phrase, "öyle değil")
+        self.assertEqual(c.phrase, "not this")
         self.assertRegex(c.when, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
         self.assertIn("tekrar yap", c.text)
 
@@ -64,7 +64,7 @@ class CorrectionsTests(unittest.TestCase):
         blocks = [{"type": "text", "text": "this is wrong"}, {"type": "image", "source": {}}]
         self.session([user_line(blocks)])
         found = self.find()
-        self.assertEqual([c.phrase for c in found], ["wrong"])
+        self.assertEqual([c.phrase for c in found], ["not this"])
 
     def test_tool_result_sidechain_and_wrappers_skipped(self):
         self.session([
@@ -113,11 +113,10 @@ class CorrectionsTests(unittest.TestCase):
         self.assertEqual(len(self.find()), 1)
 
     def test_turkish_case_variants(self):
-        self.session([user_line("YANLIŞ bu"), user_line("Yanlış bu"), user_line("yanlış bu"),
-                      user_line("HAYIR"), user_line("Kaç Kere söyledim"), user_line("DEDİM YA")])
-        found = self.find()
-        self.assertEqual(len(found), 6)
-        self.assertEqual({c.phrase for c in found}, {"yanlış", "hayır", "kaç kere", "dedim ya"})
+        for text in ("YANLIŞ bu", "Yanlış bu", "yanlis bu", "KAÇ KERE SÖYLEDİM SANA", "kac kere soyledim sana",
+                     "SÜREKLİ AYNI ŞEYİ YAPIYORSUN", "surekli ayni seyi yapiyosun"):
+            with self.subTest(text):
+                self.assertIsNotNone(corrections._match(text))
 
     def test_config_adds_phrases(self):
         self.brain.ensure_local()
@@ -126,13 +125,12 @@ class CorrectionsTests(unittest.TestCase):
         self.assertEqual([c.phrase for c in self.find()], ["nein"])
 
     def test_english_case_and_word_boundaries(self):
-        self.session([user_line("WRONG file"), user_line("I SAID no"), user_line("Don’t do that"),
-                      user_line("a wrongdoing happened"), user_line("hayırlı olsun"), user_line("looks fine")])
-        phrases = sorted(c.phrase for c in self.find())
-        self.assertEqual(phrases, ["don't", "i said", "wrong"])
+        self.session([user_line("WRONG file"), user_line("I TOLD YOU, tabs"), user_line("Don’t ever do that"),
+                      user_line("wrongdoing happened"), user_line("hayırlı olsun"), user_line("looks fine")])
+        self.assertEqual(sorted(c.text for c in self.find()), ["Don’t ever do that", "I TOLD YOU, tabs", "WRONG file"])
 
     def test_output_is_sanitized_and_cut(self):
-        text = "wrong\x1b[31m\u202e hidden\x00 " + "y" * 400
+        text = "you keep\x1b[31m\u202e hidden\x00 " + "y" * 400
         self.session([user_line(text)])
         c = self.find()[0]
         self.assertLessEqual(len(c.text), 300)
@@ -162,7 +160,7 @@ class CorrectionsTests(unittest.TestCase):
         lines = out.split("\n")
         self.assertTrue(lines[0].startswith("Correction candidates from the last 30 days (1)."))
         self.assertIn("lack corrections --mark", lines[0])
-        self.assertRegex(lines[1], r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 1a2b3c4d \[-home-x-web\]: "yanlış yaptın" \(matched: yanlış\)$')
+        self.assertRegex(lines[1], r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 1a2b3c4d \[-home-x-web\]: "yanlış yaptın" \(matched: not this\)$')
         empty = corrections.report(self.brain, days=7, projects_dir=self.tmp / "nope")
         self.assertEqual(empty, "No correction candidates in the last 7 days.")
 
@@ -201,7 +199,7 @@ class CorrectionsTests(unittest.TestCase):
         line = out.split("\n")[1]
         start, end = line.index(": ") + 2, line.rindex(" (matched: ")
         self.assertEqual(json.loads(line[start:end]), 'wrong "quoted" and \\ back')
-        self.assertTrue(line.endswith("(matched: wrong)"))
+        self.assertTrue(line.endswith("(matched: not this)"))
 
     def test_turkish_text_is_not_escaped_in_the_report(self):
         self.session([user_line("yanlış yaptın")])
@@ -214,6 +212,71 @@ class CorrectionsTests(unittest.TestCase):
         corrections.report(self.brain, projects_dir=self.projects)
         self.assertEqual(before, (p.read_bytes(), sorted(x.name for x in self.projects.rglob("*"))))
         self.assertFalse(self.brain.local.exists())
+
+
+class SignalTests(unittest.TestCase):
+    """Synthetic turns only."""
+
+    def check(self, texts, expected):
+        for text in texts:
+            with self.subTest(text):
+                self.assertEqual(corrections._match(text) is not None, expected, corrections._score(text))
+
+    def test_turkish_corrections(self):
+        self.check([
+            "sürekli uzun uzun anlatıyorsun, kısa kes",                    # a habit, named with a verb ending
+            "her sorduğumda sana baştan anlatmam gerekiyor",
+            "şu tablo yapma huyunu bırak",
+            "her işte onay istemeyi bırak",
+            "bundan sonra commit atmadan önce testleri çalıştır",          # a standing order
+            "artık işleri sen bölüyorsun, testleri ayrı bir ajan koşsun",   # a new way of working
+            "sen artık raporu en sonda ver, arada özet geçme",
+            "neden test etmedin bunu",
+            "bak böyle şeyleri hep atlıyorsun",
+            "daha önce söylemiştim, yine unutmuşsun",
+        ], True)
+
+    def test_english_corrections(self):
+        self.check([
+            "you keep adding comments nobody asked for",
+            "stop summarizing every step",
+            "from now on run the tests before you commit",
+            "Never deploy without asking me.",
+            "why did you skip the tests again",
+            "I already told you to use tabs",
+            "don't do this again, you forgot the changelog",
+            "you always rewrite the whole file",
+        ], True)
+
+    def test_product_feedback_is_not_a_correction(self):
+        self.check([
+            "sayfa hâlâ açılmıyor, olmadı", "site sürekli yeniden başlıyor", "ödeme sayfası neden açılmıyor",
+            "yeni versiyon neden yavaş", "bu fonksiyon sürekli hata veriyor", "buton yanlış yerde duruyor",
+            "bundan sonra alan müşterilere yeni fiyatı göster",
+            "it still disconnects", "the login page keeps crashing", "the total is wrong on the invoice page",
+            "don't show the banner on mobile", "the server never restarts",
+        ], False)
+
+    def test_plain_answers_approvals_and_questions_are_not_corrections(self):
+        self.check([
+            "hayır", "hayır olmaz, ikinci seçenek kalsın", "no", "no, keep the second one",
+            "hepsini onaylıyorum", "onaylıyoruz devam et", "approved, go ahead", "lgtm",
+            "sen ne öneriyorsun", "sence hangisi daha iyi, ne düşünüyorsun", "neden böyle diyorsun",
+            "what do you think", "can you run the tests", "testleri çalıştır", "stop the server",
+        ], False)
+
+    def test_scoped_instruction_is_not_a_correction(self):
+        self.check(["a.txt dosyasına bir satır ekle, başka bir şey yapma", "sen oraya dokunma ben bakarım"], False)
+
+    def test_pasted_document_needs_more_evidence(self):
+        line = "sen artık raporu en sonda ver"
+        self.check([line], True)
+        self.check(["Plan:\n- " + line, "1. " + line, "`x.py`: " + line], False)
+
+    def test_reason_is_short(self):
+        reason = corrections._match("neden sürekli böyle şeyleri yapıyorsun, artık bu kuralı unutma")
+        self.assertEqual(len(reason.split(", ")), 3)
+        self.assertTrue(reason.startswith("you do this, "))
 
 
 class RecordedTests(unittest.TestCase):
@@ -276,7 +339,7 @@ class RecordedTests(unittest.TestCase):
         self.session([user_line("wrong order", hours_ago=3), tool_line(self.rule(), hours_ago=2)])
         out = corrections.report(self.brain, projects_dir=self.projects)
         self.assertEqual(out.split("\n"), ["No correction candidates in the last 30 days.",
-                                           "Recorded as rules in the last 30 days: 1; the phrase list matches 1 of them."])
+                                           "Recorded as rules in the last 30 days: 1; the detector matches 1 of them."])
 
     def test_report_lists_unmatched_at_most_ten(self):
         lines = []
@@ -285,10 +348,22 @@ class RecordedTests(unittest.TestCase):
         lines += [user_line("wrong order", hours_ago=1), tool_line(self.rule(), hours_ago=0.5)]
         self.session(lines)
         out = corrections.report(self.brain, projects_dir=self.projects).split("\n")
-        self.assertEqual(out[1], "Recorded as rules in the last 30 days: 13; the phrase list matches 1 of them.")
+        self.assertEqual(out[1], "Recorded as rules in the last 30 days: 13; the detector matches 1 of them.")
         self.assertTrue(out[2].startswith("Not matched (") and '"correction_phrases"' in out[2])
         self.assertEqual(len(out), 3 + 10)
         self.assertRegex(out[3], r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 1a2b3c4d \[-home-x-web\]: "please keep it short 11"$')
+
+    def test_approvals_are_counted_but_not_listed_as_missed(self):
+        self.session([user_line("hepsini onaylıyorum", hours_ago=6), tool_line(self.rule(), hours_ago=5),
+                      user_line("please keep it short", hours_ago=4), tool_line(self.rule(), hours_ago=3),
+                      user_line("onaylıyorum ama sürekli soru soruyorsun", hours_ago=2), tool_line(self.rule(), hours_ago=1)])
+        self.assertEqual([(r.matched, r.approval) for r in corrections.recorded(self.brain, projects_dir=self.projects)],
+                         [(True, False), (False, False), (False, True)])
+        out = corrections.report(self.brain, projects_dir=self.projects).split("\n")
+        self.assertEqual(out[1], "Recorded as rules in the last 30 days: 3; the detector matches 1 of them, "
+                                 "1 are approvals of a proposed rule.")
+        self.assertEqual(len(out), 4)
+        self.assertIn("please keep it short", out[3])
 
     def test_config_phrase_makes_it_matched(self):
         self.brain.ensure_local()

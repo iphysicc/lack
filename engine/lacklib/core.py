@@ -511,6 +511,9 @@ def visible_on_this_machine(brain: Brain, rel: str) -> bool:
 
 # ---------------------------------------------------------------- hook events
 
+AGENT_TOOLS = ("Agent", "Task")          # the subagent launcher: current and older name
+DEFAULT_AGENT = "general-purpose"        # the type a launch without `subagent_type` starts as
+
 # A harness also submits turns nobody typed (finished tasks, other sessions, webhooks, command output).
 _REMINDERS_RE = re.compile(r"(?:\s*<system-reminder>.*?</system-reminder>)*\s*", re.S)
 _MACHINE_OPENINGS = (
@@ -530,7 +533,7 @@ def human_prompt(text: str) -> str:
 @dataclass
 class Event:
     """Harness-neutral hook input. Claude Code and Antigravity adapters both produce this."""
-    name: str                       # session-start, post-tool, stop, pre-compact, prompt, session-end
+    name: str                       # session-start, post-tool, stop, pre-compact, prompt, pre-tool, subagent-start
     session: str = ""
     cwd: str = ""
     source: str = ""                # session-start: startup | resume | clear | compact
@@ -543,14 +546,26 @@ class Event:
     budget: float = 0               # seconds the harness gives its hooks for sync work; 0 = the engine's default
     prompt: str = ""                # prompt: what the user just typed ("" for a turn the harness wrote)
     agent_id: str = ""              # set when the hook fired inside a subagent; its context is not the parent's
+    agent_type: str = ""            # pre-tool (Agent): the type being launched; subagent-start: the type that started
+    task: str = ""                  # pre-tool (Agent): the task text handed to the subagent; never stored
 
     @staticmethod
     def from_claude(data: dict) -> "Event":
         names = {"SessionStart": "session-start", "PostToolUse": "post-tool", "Stop": "stop",
-                 "PreCompact": "pre-compact", "SessionEnd": "session-end", "UserPromptSubmit": "prompt"}
+                 "PreCompact": "pre-compact", "SessionEnd": "session-end", "UserPromptSubmit": "prompt",
+                 "PreToolUse": "pre-tool", "SubagentStart": "subagent-start"}
         ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        name = names.get(str(data.get("hook_event_name", "")), str(data.get("hook_event_name", "")))
+        agent_type = task = ""
+        if name == "pre-tool" and data.get("tool_name") in AGENT_TOOLS:
+            agent_type = str(ti.get("subagent_type") or DEFAULT_AGENT)
+            task = str(ti.get("prompt") or ti.get("description") or "")
+        elif name == "subagent-start":
+            agent_type = str(data.get("agent_type") or "")
         return Event(
-            name=names.get(str(data.get("hook_event_name", "")), str(data.get("hook_event_name", ""))),
+            name=name,
+            agent_type=agent_type,
+            task=task,
             session=re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("session_id", ""))),
             cwd=str(data.get("cwd", "")),
             source=str(data.get("source", "")),

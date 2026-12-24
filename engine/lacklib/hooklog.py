@@ -22,7 +22,7 @@ MAX_BYTES = 200_000
 REPORT_SECONDS = 7 * 86400
 RECENT_SECONDS = 86400
 EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "post-tool": "PostToolUse",
-          "pre-compact": "PreCompact", "stop": "Stop"}
+          "pre-compact": "PreCompact", "stop": "Stop", "pre-tool": "PreToolUse", "subagent-start": "SubagentStart"}
 HARNESSES = ("claude", "codex", "antigravity")
 WARNED_FILE = "hooks-warned"            # epoch of the last session-summary line about hook health
 SUMMARY_LINE = "A hook was killed or failed in the last 24h: run lack setup --check."

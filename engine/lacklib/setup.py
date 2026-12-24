@@ -19,6 +19,9 @@ from typing import Iterable, List, Optional, Tuple
 from . import core
 
 POST_TOOL_MATCHER = "Read|Write|Edit|MultiEdit|NotebookEdit|Bash|Skill"
+AGENT_MATCHER = "|".join(core.AGENT_TOOLS)     # PreToolUse runs for subagent launches only
+MATCHER_LOSS = {"PostToolUse": "some tool calls (reads, skills) would not reach the brain",
+                "PreToolUse": "subagents would get no brief, or unrelated tool calls would pay for the hook"}
 
 
 def _tilde(path: Path) -> str:
@@ -35,7 +38,7 @@ def hook_command(brain: core.Brain, event: str) -> str:
 
 
 LEGACY_GUARD = "/engine/guard/bash-guard.py"       # the bash guard an older engine wired into PreToolUse
-LEGACY_EVENTS = ("PreToolUse", "SessionEnd")        # events an older engine wired and this one does not
+LEGACY_EVENTS = ("SessionEnd",)                     # events an older engine wired and this one does not
 # The session-end hook an older engine wrote: `... /engine/lack hook session-end` (path quoted or not).
 LEGACY_SESSION_END = re.compile(r"/engine/lack[\"']?\s+hook\s+session-end\s*$")
 
@@ -83,6 +86,8 @@ def settings_fragment(brain: core.Brain) -> dict:
             "PostToolUse": [entry("post-tool", 15, POST_TOOL_MATCHER)],
             "PreCompact": [entry("pre-compact", 10)],
             "UserPromptSubmit": [entry("prompt", 10)],
+            "PreToolUse": [entry("pre-tool", 10, AGENT_MATCHER)],
+            "SubagentStart": [entry("subagent-start", 10)],
         },
     }
 
@@ -126,12 +131,12 @@ def doctor(brain: core.Brain, settings_path: Optional[Path] = None, claude_md: O
                         if any(isinstance(h, dict) and h.get("command") == needle for h in e.get("hooks", []))]
         if not entries_have:
             problems.append("missing or outdated %s hook (run: lack setup)" % event)
-        elif event == "PostToolUse":
+        elif event in MATCHER_LOSS:
+            matcher = entries[0]["matcher"]
             for e in entries_have:
-                if e.get("matcher") != POST_TOOL_MATCHER:
-                    problems.append("the PostToolUse hook has matcher %r, expected %r: some tool calls (reads, "
-                                    "skills) would not reach the brain (run: lack setup --apply)"
-                                    % (e.get("matcher"), POST_TOOL_MATCHER))
+                if e.get("matcher") != matcher:
+                    problems.append("the %s hook has matcher %r, expected %r: %s (run: lack setup --apply)"
+                                    % (event, e.get("matcher"), matcher, MATCHER_LOSS[event]))
     legacy = [h for entries in hooks.values() if isinstance(entries, list) for e in entries if isinstance(e, dict)
               for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else []) if _legacy_lack_hook(brain, h)]
     if legacy:

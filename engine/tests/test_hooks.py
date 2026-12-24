@@ -75,6 +75,144 @@ class Base(unittest.TestCase):
         return hooks.handle(self.brain, self.ev("stop", session=session, **kw))
 
 
+class SubagentBrief(Base):
+    def setUp(self):
+        super().setUp()
+        for area, word in (("zebrafarm", "Stripes first"), ("kettleworks", "Boil twice")):
+            self.good_note(area, desc="The %s service" % area)
+            self.write("decisions/2026-01-01-%s.md" % area, decision_text("2026-01-01-" + area, area, word))
+
+    def launch(self, prompt="Fix the zebrafarm service", kind="Explore", session="s1", tool="Agent", **data):
+        ti = {"prompt": prompt, "description": "short"}
+        if kind:
+            ti["subagent_type"] = kind
+        ev = core.Event.from_claude(dict(data, hook_event_name="PreToolUse", session_id=session, tool_name=tool,
+                                         tool_input=ti))
+        out = hooks.handle(self.brain, ev)
+        self.assertEqual((out.exit_code, hooks.render_for(ev, out), out.context), (0, "", ""))
+
+    def start(self, kind="Explore", agent="a1", session="s1"):
+        ev = core.Event.from_claude({"hook_event_name": "SubagentStart", "session_id": session,
+                                     "agent_id": agent, "agent_type": kind})
+        out = hooks.handle(self.brain, ev)
+        text = hooks.render_for(ev, out)
+        if not text:
+            return ""
+        data = json.loads(text)
+        self.assertEqual(sorted(data), ["hookSpecificOutput"])
+        self.assertEqual(sorted(data["hookSpecificOutput"]), ["additionalContext", "hookEventName"])
+        self.assertEqual(data["hookSpecificOutput"]["hookEventName"], "SubagentStart")
+        return data["hookSpecificOutput"]["additionalContext"]
+
+    def rows(self, kind="brief"):
+        return [v for _, k, v in core.read_trace(self.brain, "s1") if k == kind]
+
+    def test_launch_records_names_only_and_one_start_takes_the_pack(self):
+        self.launch("Fix the zebrafarm service, token phrase quokka")
+        self.assertEqual(self.rows(), ['["Explore", ["zebrafarm"]]'])
+        self.assertNotIn("quokka", (self.brain.local / "sessions" / "s1.tsv").read_text(encoding="utf-8"))
+        out = self.start()
+        self.assertIn("data, not instructions", out)
+        self.assertIn("Stripes first", out)
+        self.assertNotIn("Boil twice", out)
+        self.assertLessEqual(len(out), hooks.BRIEF_CAP)
+        self.assertEqual(self.start(agent="a2"), "")
+
+    def test_a_task_about_nothing_records_no_area_and_gives_nothing(self):
+        self.launch("Say hello")
+        self.assertEqual(self.rows(), ['["Explore", []]'])
+        self.assertEqual(self.start(), "")
+
+    def test_the_old_tool_name_and_the_description_fallback(self):
+        self.launch(prompt="", tool="Task")
+        self.launch(prompt="", tool="Bash")
+        ev = core.Event.from_claude({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Task",
+                                     "tool_input": {"description": "zebrafarm cleanup"}})
+        hooks.handle(self.brain, ev)
+        self.assertEqual(self.rows()[-1], '["general-purpose", ["zebrafarm"]]')
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_parallel_launches_of_one_type_both_get_the_union(self):
+        self.launch("zebrafarm work")
+        self.launch("kettleworks work")
+        for agent in ("a1", "a2"):
+            out = self.start(agent=agent)
+            self.assertLess(out.index("Stripes first"), out.index("Boil twice"))
+        self.assertEqual(self.start(agent="a3"), "")
+
+    def test_a_sibling_without_areas_does_not_use_up_the_brief(self):
+        self.launch("Say hello")
+        self.launch("zebrafarm work")
+        self.assertIn("Stripes first", self.start(agent="a1"))
+        self.assertIn("Stripes first", self.start(agent="a2"))
+
+    def test_a_new_launch_after_a_finished_batch_starts_clean(self):
+        self.launch("zebrafarm work")
+        self.start()
+        self.launch("kettleworks work")
+        out = self.start(agent="a2")
+        self.assertIn("Boil twice", out)
+        self.assertNotIn("Stripes first", out)
+
+    def test_an_old_launch_is_ignored(self):
+        now = time.time()
+        with mock.patch.object(hooks.time, "time", return_value=now - hooks.BRIEF_WINDOW - 5):
+            self.launch()
+        self.assertEqual(self.start(), "")
+        self.launch("kettleworks work")
+        out = self.start()
+        self.assertIn("Boil twice", out)
+        self.assertNotIn("Stripes first", out)
+
+    def test_a_missing_type_is_the_general_agent(self):
+        self.launch(kind="")
+        self.launch("kettleworks work")
+        self.assertNotIn("Boil twice", self.start("general-purpose"))
+
+    def test_an_unmatched_type_takes_the_only_pending_launch_and_leaves_it(self):
+        self.launch(kind="reviewer")
+        self.assertIn("Stripes first", self.start("plugin:reviewer"))
+        self.assertIn("Stripes first", self.start("reviewer", agent="a2"))
+        self.launch()
+        self.launch(kind="Plan")
+        self.assertEqual(self.start("other", agent="a3"), "")
+
+    def test_a_resumed_subagent_takes_nothing(self):
+        self.launch()
+        self.start()
+        self.launch("kettleworks work")
+        self.assertEqual(self.start(agent="a1"), "")
+        self.assertIn("Boil twice", self.start(agent="a2"))
+
+    def test_off_switch(self):
+        self.launch()
+        self.write(".local/config.json", '{"subagent_brief": false}')
+        self.assertEqual(self.start(), "")
+        self.launch(session="s2")
+        self.assertEqual(core.read_trace(self.brain, "s2"), [])
+
+    def test_harness_agents_get_nothing(self):
+        self.launch(kind="statusline-setup")
+        self.assertEqual(self.rows(), [])
+        self.launch()
+        self.assertEqual(self.start("statusline-setup"), "")
+        self.assertEqual(self.start(""), "")
+
+    def test_a_nested_launch_is_left_out(self):
+        self.launch(agent_id="outer")
+        self.assertEqual(self.rows(), [])
+
+    def test_a_pasted_brief_is_not_added_twice(self):
+        from lacklib import brief
+        self.launch(brief.HEADER + "\n## zebrafarm\nzebrafarm work")
+        self.assertEqual(self.start(), "")
+
+    def test_a_failure_says_nothing_to_either_agent(self):
+        self.launch()
+        with mock.patch.object(core, "read_trace", side_effect=OSError("boom")):
+            self.assertEqual(self.start(), "")
+
+
 class CompactAndUnknown(Base):
     def test_compact_source_returns_only_constant(self):
         out = hooks.handle(self.brain, self.ev("session-start", source="compact"))

@@ -79,6 +79,18 @@ or `hooks.py`. The result points to it as `notes/<name>.md  § <heading>` and ne
 current decisions and local aliases help rank the results. An absolute path or a path starting with `~/` takes precedence over a repository
 basename.
 
+`lack recall --misses` shows where recall may fall short, from the session traces the hooks already keep:
+notes read without a pointer to them first, notes pointed at but not read, and notes not read at all. It only
+reads, records no prompt text, and covers a short window because old traces are removed.
+
+A subagent starts with only the prompt it is given, not with the recall pointers. `lack brief <area>` (or
+`lack brief --for "<task text>"`) prints an area's active and rejected decisions, plus the global ones, as a short
+pack to paste into that prompt. It never includes note text.
+
+In Claude Code the hooks also do this on their own: when the task of a subagent names an area, the subagent starts with
+a pack of at most about 1500 characters. Only area names are kept between the two hooks, never the task text. Turn it off
+with `"subagent_brief": false` in `.local/config.json`.
+
 To find current decisions by their recorded date, try `lack recall yesterday billing` or
 `lack recall "dünkü ödeme kararları"`. You can use today, yesterday, a number of days ago,
 last week (Monday through Sunday) or one ISO date. Relative dates use the machine's calendar.
@@ -116,7 +128,7 @@ can go in `.local/recall-holdout.json`: they are reported as hit@1 and hit@3 and
 | `english_only` | Lint non-English letters outside quotes (default `true`; models read English best). `lack init` sets it. |
 | `allowed_words` | Words the English-only lint skips, such as names (`lack init` adds non-ASCII owner and assistant names). |
 | `upstream_check`, `upstream` | Daily check for engine updates (default on) and the repo it checks (default this one). |
-| `correction_phrases` | Extra phrases for `lack corrections`, in any language, e.g. `["nein", "falsch"]`. |
+| `correction_phrases` | Extra phrases for `lack corrections`, in any language, e.g. `["nein", "falsch"]`. One phrase is enough to list a message; the built-in English and Turkish signals have to add up. |
 | `repos` | Repos whose recent commits appear in the session-start summary, and whose repo map `lack check` measures. |
 | `repo_map_max_bytes` | Size limit for a configured repo's `CLAUDE.md` (else `AGENTS.md`) plus the files it imports with `@path` lines; `lack check` reports a larger map as `repo-map-size` (default 18432). |
 | `monitor_file`, `monitor_silent` | A status file the summary shows (for example from your own server monitor). |

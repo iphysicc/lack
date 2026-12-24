@@ -8,7 +8,9 @@
     lack sync [--quick]              commit every brain change, merge origin/main, push
     lack recall [WORDS ...]          related notes and decisions for this repository and task
     lack recall --test               verify local examples and exact note names
+    lack recall --misses             notes recall did not lead to, from the recent session traces
     lack decisions AREA              active and rejected decisions for an area
+    lack brief AREA... | --for TEXT  decisions of some areas as a pack to paste into a subagent's prompt
     lack summary                     the session-start summary
     lack skills                      install brain skills into the harness skills directory
     lack setup [--print|--check]     hook wiring for this machine (--print: the settings JSON alone; --check also
@@ -97,6 +99,13 @@ def cmd_sync(brain, args) -> int:
 
 def cmd_recall(brain, args) -> int:
     from lacklib import hooks, recall
+    if args.misses:
+        if args.query or args.test:
+            print("Use --misses without a query or --test.")
+            return 2
+        from lacklib import misses
+        print(misses.report(brain))
+        return 0
     if args.test:
         if args.query:
             print("Use --test without a query.")
@@ -114,6 +123,14 @@ def cmd_decisions(brain, args) -> int:
     out = index.render_decisions(brain, args.area)
     print(out if out else "No active or rejected decisions for %s." % args.area)
     return 0
+
+
+def cmd_brief(brain, args) -> int:
+    from lacklib import brief
+    code, out = brief.run(brain, args.areas, args.task, args.max_chars)
+    if out:
+        print(out)
+    return code
 
 
 def cmd_summary(brain, args) -> int:
@@ -227,9 +244,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("sync"); s.add_argument("--quick", action="store_true"); s.add_argument("--session", default=""); s.set_defaults(fn=cmd_sync)
     s = sub.add_parser("recall")
     s.add_argument("--test", action="store_true")
+    s.add_argument("--misses", action="store_true")
     s.add_argument("query", nargs="*")
     s.set_defaults(fn=cmd_recall)
     s = sub.add_parser("decisions"); s.add_argument("area"); s.set_defaults(fn=cmd_decisions)
+    s = sub.add_parser("brief"); s.add_argument("areas", nargs="*"); s.add_argument("--for", dest="task", metavar="TEXT")
+    s.add_argument("--max-chars", type=int, default=4000); s.set_defaults(fn=cmd_brief)
     s = sub.add_parser("summary"); s.set_defaults(fn=cmd_summary)
     s = sub.add_parser("skills"); s.set_defaults(fn=cmd_skills)
     s = sub.add_parser("setup"); s.add_argument("--print", action="store_true"); s.add_argument("--check", action="store_true")

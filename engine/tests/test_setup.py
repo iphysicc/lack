@@ -41,7 +41,11 @@ class SettingsFragmentTests(unittest.TestCase):
 
     def test_fragment_has_no_guard_and_no_session_end(self):
         hooks = setup.settings_fragment(self.brain)["hooks"]
-        self.assertEqual(sorted(hooks), ["PostToolUse", "PreCompact", "SessionStart", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(hooks), ["PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop",
+                                         "SubagentStart", "UserPromptSubmit"])
+        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Agent|Task")
+        self.assertTrue(hooks["PreToolUse"][0]["hooks"][0]["command"].endswith("engine/lack hook pre-tool"))
+        self.assertTrue(hooks["SubagentStart"][0]["hooks"][0]["command"].endswith("engine/lack hook subagent-start"))
         self.assertTrue(hooks["UserPromptSubmit"][0]["hooks"][0]["command"].endswith("engine/lack hook prompt"))
         self.assertNotIn("bash-guard", json.dumps(hooks))
 
@@ -142,7 +146,8 @@ class ApplyRevertTests(ApplyBase):
         self.apply()
         h = self.load()["hooks"]
         self.assertNotIn("SessionEnd", h)
-        self.assertEqual([x["command"] for e in h["PreToolUse"] for x in e["hooks"]], ["my-own-bash-check"])
+        self.assertEqual([x["command"] for e in h["PreToolUse"] for x in e["hooks"]],
+                         ["my-own-bash-check", setup.hook_command(self.brain, "pre-tool")])
         self.assertEqual(self.doctor(), [])
 
     def test_replace_leaves_user_hooks_in_events_lack_never_used(self):
@@ -181,7 +186,8 @@ class ApplyRevertTests(ApplyBase):
         self.assertEqual(list(after["hooks"])[:3], ["Stop", "Notification", "PreToolUse"])
         self.assertEqual(after["hooks"]["Stop"][0], before["hooks"]["Stop"][0])
         self.assertEqual(len(after["hooks"]["Stop"]), 2)
-        self.assertEqual(after["hooks"]["PreToolUse"], before["hooks"]["PreToolUse"])
+        ours = setup.settings_fragment(self.brain)["hooks"]["PreToolUse"]
+        self.assertEqual(after["hooks"]["PreToolUse"], before["hooks"]["PreToolUse"] + ours)
         self.assertEqual(self.doctor(), [])
 
     def test_replace_removes_old_brain_hooks_but_keeps_unrelated_in_same_event(self):
@@ -203,7 +209,8 @@ class ApplyRevertTests(ApplyBase):
         self.assertEqual(len(h["SessionStart"]), 2)
         self.assertEqual(len(h["Stop"]), 1)
         self.assertEqual(h["Stop"][0]["hooks"][0]["command"], setup.hook_command(self.brain, "stop"))
-        self.assertEqual([e["hooks"][0]["command"] for e in h["PreToolUse"]], ["other-bash-hook"])
+        self.assertEqual([e["hooks"][0]["command"] for e in h["PreToolUse"]],
+                         ["other-bash-hook", setup.hook_command(self.brain, "pre-tool")])
         self.assertEqual(self.doctor(), [])
 
     def test_without_replace_old_hooks_stay(self):
@@ -481,6 +488,29 @@ class ApplyRevertRobustnessTests(ApplyBase):
         self.settings.write_text(json.dumps(data), encoding="utf-8")
         problems = self.doctor()
         self.assertTrue(any("PostToolUse" in p and "matcher" in p for p in problems), problems)
+
+    def test_a_wiring_without_the_brief_events_is_outdated_and_apply_adds_them_once(self):
+        self.apply()
+        data = self.load()
+        del data["hooks"]["PreToolUse"], data["hooks"]["SubagentStart"]
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        problems = self.doctor()
+        for event in ("PreToolUse", "SubagentStart"):
+            self.assertTrue(any("missing or outdated %s" % event in p for p in problems), problems)
+        self.apply()
+        self.apply()
+        self.assertEqual(self.load()["hooks"], setup.settings_fragment(self.brain)["hooks"])
+        self.assertEqual(self.doctor(), [])
+
+    def test_doctor_reports_a_pre_tool_matcher_that_differs(self):
+        self.apply()
+        data = self.load()
+        data["hooks"]["PreToolUse"][0]["matcher"] = "*"
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        problems = self.doctor()
+        self.assertTrue(any("PreToolUse" in p and "matcher" in p for p in problems), problems)
+        self.apply()
+        self.assertEqual(self.doctor(), [])
 
     def test_tilde_abbreviates_only_inside_home(self):
         home = Path.home()

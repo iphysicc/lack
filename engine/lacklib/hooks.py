@@ -8,6 +8,7 @@
   and regenerates the index.
 - stop: sync (commit and push). Exit 2 only when a brain file this session wrote cannot be committed.
 - pre-compact: ask the summary to list what still has to be saved.
+- pre-tool (Agent only) and subagent-start: give a subagent the decisions of the areas its task is about.
 
 `handle` never raises. Every run is timed in `.local/hook-log.tsv` (lacklib.hooklog).
 """
@@ -57,6 +58,10 @@ DESC_NOTE_DIRS = frozenset(("notes", "me", "machines"))
 POST_TOOL_CAP = 9000
 DECISIONS_CAP = 8000        # one area's decision list; below POST_TOOL_CAP so the list is trimmed by age, not cut blind
 PROMPT_CAP = 850            # the recall hint added to a user prompt: note names and a few decisions, never note text
+BRIEF_CAP = 1500            # the decision pack a subagent starts with
+BRIEF_WINDOW = 120          # seconds a launch waits for its start
+BRIEF_SKIP = frozenset(("statusline-setup", "output-style-setup",    # harness setup: no brain area
+                        "web-fetch"))   # its SubagentStart runs managed hooks only: a launch would wait for nothing
 WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit", "NotebookEdit"))
 IGNORED_TOP = frozenset((".git", ".local"))
 READ_IGNORED_TOP = frozenset((".git", ".local", "engine"))
@@ -425,6 +430,89 @@ def _prompt(brain: core.Brain, ev: core.Event) -> str:
     return hint
 
 
+# ---------------------------------------------------------------- subagent brief
+# SubagentStart does not carry the task and PreToolUse cannot reach the subagent, so the first records the areas
+# (never the task text) in the session trace and the second turns them into the pack. Trace rows:
+#   brief        [agent type, [areas]]        one per launch; no areas still counts, or it would take a sibling's
+#   brief-start  [type it used up, agent id]  "" when it used up none
+
+def _brief_off(brain: core.Brain, ev: core.Event) -> bool:
+    return not ev.session or ev.agent_type in BRIEF_SKIP or brain.config().get("subagent_brief") is False
+
+
+def _launch(brain: core.Brain, ev: core.Event) -> None:
+    """Observe an Agent call. One made by a subagent is left out, as is the search when the lead pasted a brief."""
+    if ev.tool not in core.AGENT_TOOLS or ev.agent_id or _brief_off(brain, ev):
+        return
+    from . import brief
+    areas: List[str] = []
+    if brief.HEADER not in ev.task:
+        areas = brief.pick(brain, brief.load(brain), ev.task)
+    core.trace(brain, ev.session, "brief", json.dumps([_clean(ev.agent_type, 80), areas]))
+
+
+def _waiting(rows: List[Tuple[int, str, str]], now: float) -> dict:
+    """{agent type: [launches, how many of them have not started]}. Parallel launches of one type cannot be told
+    apart, so all stay listed until as many starts as launches were seen. A launch expires after BRIEF_WINDOW."""
+    open_: dict = {}
+
+    def expire(at: float) -> None:
+        for kind in list(open_):
+            batch, left = open_[kind]
+            batch = [x for x in batch if at - x[0] <= BRIEF_WINDOW]
+            open_[kind] = [batch, min(left, len(batch))]        # the oldest launches are the ones already started
+            if not batch:
+                del open_[kind]
+
+    for epoch, kind, value in rows:
+        if kind not in ("brief", "brief-start"):
+            continue
+        try:
+            first, second = json.loads(value)
+        except (ValueError, TypeError):
+            continue
+        expire(epoch)
+        if kind == "brief":
+            entry = open_.setdefault(first, [[], 0])
+            entry[0].append((epoch, second))
+            entry[1] += 1
+        elif first in open_:
+            open_[first][1] -= 1
+            if open_[first][1] <= 0:
+                del open_[first]
+    expire(now)
+    return open_
+
+
+def _started(rows: List[Tuple[int, str, str]], agent_id: str) -> bool:
+    """A resumed subagent starts again under the same id; it must not take a new launch's place."""
+    tail = ", %s]" % json.dumps(agent_id)
+    return bool(agent_id) and any(k == "brief-start" and v.endswith(tail) for _, k, v in rows)
+
+
+def _subagent_start(brain: core.Brain, ev: core.Event) -> str:
+    kind = _clean(ev.agent_type, 80)
+    if not kind or _brief_off(brain, ev):                   # an empty type is one of the harness's own agents
+        return ""
+    rows = core.read_trace(brain, ev.session)
+    if _started(rows, ev.agent_id):
+        return ""
+    waiting = _waiting(rows, time.time())
+    used = kind
+    entry = waiting.get(kind)
+    if entry is None:
+        # A type spelled differently at launch: take the only pending launch, but leave it for its own start.
+        if sum(left for _, left in waiting.values()) != 1:
+            return ""
+        entry, used = next(iter(waiting.values())), ""
+    core.trace(brain, ev.session, "brief-start", json.dumps([used, ev.agent_id]))
+    areas = list(dict.fromkeys(a for _, names in entry[0] for a in names))
+    if not areas:
+        return ""
+    from . import brief
+    return brief.pack(brain, brief.load(brain), areas, BRIEF_CAP)
+
+
 def _post_tool(brain: core.Brain, ev: core.Event) -> str:
     tool = ev.tool
     if tool == "Read":
@@ -548,8 +636,14 @@ def _handle(brain: core.Brain, ev: core.Event) -> HookOutput:
             return _stop(brain, ev)
         if name == "prompt":
             return HookOutput(context=_cap(_prompt(brain, ev), PROMPT_CAP))
+        if name == "pre-tool":
+            _launch(brain, ev)
+        if name == "subagent-start":
+            return HookOutput(context=_cap(_subagent_start(brain, ev)))
         return HookOutput()
     except Exception as e:  # noqa: BLE001
+        if ev.name in ("pre-tool", "subagent-start"):       # observers: nothing to say to either agent
+            return HookOutput(error=type(e).__name__)
         return HookOutput(context="lack hook %s failed: %s: %s" % (_clean(ev.name, 40), type(e).__name__, _clean(e, 200)),
                           error=type(e).__name__)
 
@@ -567,4 +661,7 @@ def render_for(ev: core.Event, out: HookOutput, normalized: bool = False) -> str
     if ev.name == "prompt" and out.context:
         return json.dumps({"hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit", "additionalContext": _cap(out.context, PROMPT_CAP)}})
+    if ev.name == "subagent-start" and out.context:
+        return json.dumps({"hookSpecificOutput": {
+            "hookEventName": "SubagentStart", "additionalContext": _cap(out.context)}})
     return ""

@@ -2,9 +2,12 @@
 
 A periodic review reads this list and proposes rule changes to the human. This module only reads
 transcripts (private chat history) and never writes rules; the one thing it writes is the
-"reviewed up to now" mark under the brain's .local/. It also measures the phrase list: corrections that
-were already turned into a rule (a write under rules/ right after a human message) and which of them the
-phrase list misses.
+"reviewed up to now" mark under the brain's .local/. It also measures the detector: corrections that
+were already turned into a rule (a write under rules/ right after a human message) and which of them it
+misses.
+
+A message is scored, not matched on one word: "no" or "it broke" is usually about the product, while a
+correction speaks to the agent about what it does or how it should work. See SIGNALS and _score.
 """
 from __future__ import annotations
 
@@ -27,14 +30,54 @@ RULE_WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit"))
 MAX_UNMATCHED = 10
 SKIP_PROJECT = "lack-skilltest"      # sessions `lack skilltest` ran: prompts written by a script, not by the human
 
-# Built in: English and Turkish. Add more with "correction_phrases" in .local/config.json.
-# Lowercase. Matched case-insensitively (Turkish dotted/dotless i folded) on word boundaries.
-PHRASES: Tuple[str, ...] = (
-    "öyle değil", "yanlış", "olmamış", "olmadı", "yapma", "istemiyorum", "istemedim", "demedim",
-    "dedim ya", "kaç kere", "geri al", "saçma", "boşver onu", "hayır",
-    "wrong", "not what i", "i said", "i told you", "don't", "stop doing", "revert", "undo that",
-    "why did you",
+THRESHOLD = 3
+SHORT = 80                   # "wrong ..." this short is a verdict on the agent's last reply
+
+
+def _rx(pattern: str):
+    return re.compile(r"(?<!\w)(?:" + pattern + r")(?!\w)")
+
+
+_SENTENCE = r"(?:^|(?<=\n)|(?<=[.!?] ))"
+# Turkish "you are ...ing" asks for an opinion with these verbs (suggest, think, say, want, know, see ...);
+# the last two alternatives are loanwords that only look like the verb form (versiyon, fonksiyon).
+_NOT_A_HABIT = (r"(?!(?:oner|dusun|di|de|ist|bil|gor|anl|hatirl|sev|nap|yoruml|\w+[ae]bil)[iu]?[iu]yo"
+                r"|versiyon|\w*[knp]siyon)")
+
+# (name shown to the reader, weight, pattern). English and Turkish; a signal counts once per message.
+# Patterns are written for _plain() text: lowercase, Turkish letters as ASCII.
+SIGNALS = (
+    ("stop doing", 3, _rx(r"\w+m[ae]y[iu] (?:birak|kes)\w*|stop \w+ing")),
+    ("you keep", 3, _rx(r"you(?:'re| are)? (?:keep|always|constantly|never)")),
+    ("you do this", 2, _rx(_NOT_A_HABIT + r"\w{2,}[iu]yo(?:r?sun(?:uz)?|n)|why (?:do|did|are|were) you")),
+    ("you did not", 2, _rx(r"\w{2,}(?:madin|medin|mamissin|memissin)|unut(?:tun|mussun)"
+                           r"|you (?:forgot|skipped|ignored|didn't|did not)|why (?:didn't|don't) you")),
+    ("habit", 2, _rx(r"huy(?:un|unu|undan|unuz|unuzu)|her (?:seferinde|defasinda|\w+[dt][iu]g[iu]m(?:iz)?da)"
+                     r"|kac (?:kere|kez|defa)|every (?:single )?time|habit|how many times")),
+    ("told you", 2, _rx(r"dedim ya|i (?:already )?(?:told|asked) you|i said")),
+    ("standing order", 2, _rx(_SENTENCE + r"(?:bundan (?:sonra|boyle)|bir daha|from now on|going forward|always|never)")),
+    ("from now on", 2, _rx(r"bundan (?:sonra|boyle)|bir daha|bidaha|from now on|going forward|don't ever")),
+    ("addressed", 1, _rx(r"sen|sana|seni|senin|senden|sende|you|your|you're")),
+    ("often", 1, _rx(r"surekli|hep|genelde|yine|again|all the time")),
+    ("now on", 1, _rx(r"artik|her zaman|asla|always|never|anymore")),
+    ("don't", 1, _rx(r"(?:yap|et|koy|sor|soyle|de|yaz|kullan|dokun|dillendir|birak)m[ae](?:yin)?|birak|kes"
+                     r"|gerek yok|don't|do not|stop|no need to")),
+    ("things like this", 1, _rx(r"(?:bu gibi|bunun gibi|boyle|bu tur|bu tarz) (?:\w+ ){0,2}sey\w*"
+                                r"|(?:things|stuff) like (?:this|that)|this kind of")),
+    ("why", 1, _rx(r"niye|neden|why")),
+    ("said before", 1, _rx(r"(?:de|soyle)mistim")),
+    ("way of working", 1, _rx(r"kural\w*|belle[gk]\w*|hafiza\w*|beyin\w*|beyn\w*|skill\w*|session\w*|oturum\w*"
+                              r"|(?:sub)?agent\w*|ajan\w*|commit\w*|deploy\w*|test\w*|ozet\w*|rapor\w*|aciklama\w*"
+                              r"|rules?|memory|summar(?:y|ies)|explanations?|opus\w*|sonnet\w*|haiku\w*")),
 )
+_VERDICT = _rx(r"^(?:hayir,? |no,? )?(?:(?:bu|this is|that's|that is) )?(?:oyle degil|yanlis|wrong|not what i)")
+# Pasted documents, prompts and agent output: list markers, code, bold, an opening quote, "1) ... 2)".
+_PASTE = re.compile(r"^\s*(?:[-*#>] |\d+[.)] )|`|^\s*[\"“]|\*\*|\d\) .*\d\) ", re.M)
+_TO_AGENT = frozenset(("stop doing", "you keep", "you do this", "you did not", "habit", "told you",
+                       "standing order", "addressed", "don't"))
+_ABOUT_CONDUCT = frozenset(("stop doing", "you keep", "you do this", "you did not", "habit", "told you",
+                            "standing order", "from now on", "don't", "things like this"))
+_APPROVAL = _rx(r"onayl[iu]yor(?:um|uz)|onayladi(?:m|k)|onay verdim|approved?|lgtm")
 
 
 @dataclass
@@ -42,7 +85,7 @@ class Candidate:
     when: str        # YYYY-MM-DD HH:MM local time
     session: str     # first 8 chars of the session id
     project: str     # project directory name
-    phrase: str      # the phrase that matched
+    phrase: str      # why it matched: signal names, or the configured phrase
     text: str        # the message, through core.safe_text, cut to 300 chars
 
 
@@ -51,8 +94,9 @@ class Recorded:
     when: str        # YYYY-MM-DD HH:MM local time of the human message
     session: str     # first 8 chars of the session id
     project: str     # project directory name
-    matched: bool    # whether the current phrase list matches the message
+    matched: bool    # whether the detector matches the message
     text: str        # the message, through core.safe_text, cut to 300 chars
+    approval: bool = False      # not matched, and the human approved a change the agent had proposed
 
 
 def _fold(s: str) -> str:
@@ -62,24 +106,53 @@ def _fold(s: str) -> str:
     return s.replace("İ", "i").lower().replace("ı", "i")
 
 
-_PHRASE_RES = [(p, re.compile(r"(?<!\w)" + re.escape(_fold(p)) + r"(?!\w)")) for p in PHRASES]
+_ASCII = str.maketrans("şğüöç", "sguoc")
+
+
+def _plain(s: str) -> str:
+    """_fold, plus the other Turkish letters as ASCII: people type "surekli" as often as "sürekli"."""
+    return _fold(s).translate(_ASCII)
 
 
 def _phrase_res(brain) -> list:
-    """Built-in phrases plus .local/config.json "correction_phrases" (a list of strings in any language)."""
+    """.local/config.json "correction_phrases" (a list of strings in any language); each matches on its own."""
     extra = brain.config().get("correction_phrases", [])
     if not isinstance(extra, list):
-        return _PHRASE_RES
-    more = [p.strip() for p in extra if isinstance(p, str) and p.strip() and len(p) <= 80]
-    return _PHRASE_RES + [(p, re.compile(r"(?<!\w)" + re.escape(_fold(p)) + r"(?!\w)")) for p in more]
+        return []
+    phrases = [p.strip() for p in extra if isinstance(p, str) and p.strip() and len(p) <= 80]
+    return [(p, _rx(re.escape(_fold(p)))) for p in phrases]
 
 
-def _match(text: str, res=None) -> Optional[str]:
+def _score(text: str) -> Tuple[int, List[str]]:
+    """(score, names of the signals found). Zero unless the message both speaks to the agent and is about
+    conduct: a bug report has neither, a plain request has only the first."""
+    plain = _plain(text).strip()
+    hits = {name: weight for name, weight, rx in SIGNALS if rx.search(plain)}
+    if hits.keys() & {"you do this", "you did not", "you keep"}:
+        hits.pop("addressed", None)      # the verb already says "you"
+    if "standing order" in hits:
+        hits.pop("from now on", None)
+    if hits.keys() & {"standing order", "from now on", "you keep"}:
+        hits.pop("now on", None)
+    new_routine = {"now on", "way of working"} <= hits.keys()      # "from today you split the work like this"
+    counts = bool(hits.keys() & _TO_AGENT) and (new_routine or bool(hits.keys() & _ABOUT_CONDUCT))
+    score = sum(hits.values()) if counts else 0
+    if _VERDICT.search(plain):
+        hits["not this"] = THRESHOLD if len(plain) <= SHORT else 1
+        score = sum(hits.values()) if counts or len(plain) <= SHORT or "addressed" in hits else 0
+    if _PASTE.search(plain):
+        score -= 2
+    return score, sorted(hits, key=lambda n: -hits[n])
+
+
+def _match(text: str, res=()) -> Optional[str]:
+    """Why this message looks like a correction (at most three signals), or None."""
     folded = _fold(text)
-    for phrase, rx in (res or _PHRASE_RES):
+    for phrase, rx in res:
         if rx.search(folded):
             return phrase
-    return None
+    score, names = _score(text)
+    return ", ".join(names[:3]) if score >= THRESHOLD else None
 
 
 def _parse_ts(value) -> Optional[float]:
@@ -238,7 +311,7 @@ def _adapter_turns(brain, cutoff, now):
 
 def recorded(brain, days: int = 30, projects_dir: Optional[Path] = None) -> List[Recorded]:
     """Human messages that a rules/ write followed (corrections already turned into rules), newest first,
-    each with whether the current phrase list matches it. Covers the whole window. Read-only; never raises."""
+    each with whether the detector matches it. Covers the whole window. Read-only; never raises."""
     try:
         now = time.time()
         cutoff = now - max(0, days) * 86400
@@ -249,9 +322,13 @@ def recorded(brain, days: int = 30, projects_dir: Optional[Path] = None) -> List
             rows.extend((ts, session, agent, text) for ts, session, agent, text, done
                         in _adapter_turns(brain, cutoff, now) if done)
         rows.sort(key=lambda r: r[0], reverse=True)
-        return [Recorded(when=datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), session=stem[:8], project=proj,
-                         matched=_match(text, res) is not None, text=core.safe_text(text, limit=TEXT_LIMIT, quote=False))
-                for ts, stem, proj, text in rows]
+        out = []
+        for ts, stem, proj, text in rows:
+            matched = _match(text, res) is not None
+            out.append(Recorded(when=datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), session=stem[:8],
+                                project=proj, matched=matched, text=core.safe_text(text, limit=TEXT_LIMIT, quote=False),
+                                approval=not matched and _APPROVAL.search(_plain(text)) is not None))
+        return out
     except Exception:
         return []
 
@@ -314,9 +391,12 @@ def _recorded_section(brain, days: int, projects_dir: Optional[Path]) -> List[st
     recs = recorded(brain, days=days, projects_dir=projects_dir)
     if not recs:
         return []
-    missed = [r for r in recs if not r.matched]
-    lines = ["Recorded as rules in the last %d days: %d; the phrase list matches %d of them."
-             % (days, len(recs), len(recs) - len(missed))]
+    # An approval is not a correction: the agent proposed that rule, and no signal should learn from it.
+    approvals = sum(r.approval for r in recs)
+    missed = [r for r in recs if not r.matched and not r.approval]
+    lines = ["Recorded as rules in the last %d days: %d; the detector matches %d of them%s."
+             % (days, len(recs), sum(r.matched for r in recs),
+                ", %d are approvals of a proposed rule" % approvals if approvals else "")]
     if missed:
         lines.append('Not matched (if a short phrase in one would catch the next such correction, add it to '
                      '"correction_phrases" in .local/config.json):')
