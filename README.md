@@ -127,6 +127,8 @@ can go in `.local/recall-holdout.json`: they are reported as hit@1 and hit@3 and
 
 `sh ~/lack/engine/lack --help` lists them all: `init`, `update`, `check`, `index`, `sync`, `recall`, `decisions`, `summary`, `skills`, `setup`, `corrections`, `hook`.
 
+Every hook run is timed in `.local/hook-log.tsv` (machine-local, never synced; no message text or paths). `lack setup --check` also reports slow, failed and killed hooks over the last 7 days; these are warnings, so the exit code still only reflects the wiring. When a hook was killed or failed in the last 24 hours, the session summary says so once a day.
+
 ## Updating the engine
 
 Once a day, the session-start summary checks this repo for a newer engine. When there is one, the agent tells you. Nothing is applied on its own: the engine runs as hooks on your machine, so a change to it waits for your yes.

@@ -9,7 +9,7 @@
 - stop: sync (commit and push). Exit 2 only when a brain file this session wrote cannot be committed.
 - pre-compact: ask the summary to list what still has to be saved.
 
-`handle` never raises.
+`handle` never raises. Every run is timed in `.local/hook-log.tsv` (lacklib.hooklog).
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass
 from typing import List, Optional, Set, Tuple
 
-from . import core
+from . import core, hooklog
 
 AFTER_COMPACT = (
     'Context was just compacted. If the summary has a "Memory to persist" section that is not "none", '
@@ -73,6 +73,7 @@ class HookOutput:
     context: str = ""      # text for the agent's context
     exit_code: int = 0
     stderr: str = ""
+    error: str = ""        # exception class of a failure the hook survived; only goes to the hook log
 
 
 # ---------------------------------------------------------------- small helpers
@@ -250,18 +251,24 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
     from . import index, setup
     old_index = _read_text(brain.abs(core.INDEX_FILE))
     parts: List[str] = []
+    errors: List[str] = []
+
+    def failed(step: str, e: Exception) -> None:
+        errors.append(type(e).__name__)
+        parts.append(_failed(step, e))
+
     try:
         parts.extend(_run_sync(brain, ev, quick=False).messages)
     except Exception as e:  # noqa: BLE001
-        parts.append(_failed("sync", e))
+        failed("sync", e)
     try:
         index.write_index(brain)
     except Exception as e:  # noqa: BLE001
-        parts.append(_failed("index", e))
+        failed("index", e)
     try:
         parts.extend(setup.install_skills(brain))
     except Exception as e:  # noqa: BLE001
-        parts.append(_failed("skills", e))
+        failed("skills", e)
     if ev.agent == "claude" and setup.legacy_hooks_left(brain):
         parts.append(LEGACY_HOOKS)
     if ev.cwd and os.path.isdir(ev.cwd):
@@ -271,7 +278,7 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
             if hint:
                 parts.append(hint)
         except Exception as e:  # noqa: BLE001
-            parts.append(_failed("recall", e))
+            failed("recall", e)
     if ev.agent != "codex":  # The Codex adapter injects the rebuilt index itself.
         delta = _index_delta(old_index, _read_text(brain.abs(core.INDEX_FILE)))
         if delta:
@@ -282,9 +289,9 @@ def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
         if text:
             parts.append(text)
     except Exception as e:  # noqa: BLE001
-        parts.append(_failed("summary", e))
+        failed("summary", e)
     core.prune_traces(brain)
-    return HookOutput(context="\n".join(p for p in parts if p))
+    return HookOutput(context="\n".join(p for p in parts if p), error=errors[0] if errors else "")
 
 
 # ---------------------------------------------------------------- post-tool
@@ -489,11 +496,12 @@ def _append_pending(brain: core.Brain, lines: List[str]) -> None:
 def _stop(brain: core.Brain, ev: core.Event) -> HookOutput:
     """Commit and push. A file this session wrote that cannot be committed continues the turn once (exit 2); other
     messages wait for the next session start."""
+    error = ""
     try:
         from . import index
         index.write_index(brain)                 # shell writes never passed through post-tool
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        error = type(e).__name__
     res = _run_sync(brain, ev, quick=True)
     own = {v for _, k, v in core.read_trace(brain, ev.session) if k == "write"}
     mine = [r for r in res.blocked if r in own]
@@ -502,17 +510,23 @@ def _stop(brain: core.Brain, ev: core.Event) -> HookOutput:
     if rest:
         _append_pending(brain, rest)
     if mine and not ev.stop_active:          # a continuation turn is never sent back again
-        return HookOutput(exit_code=2, stderr="\n".join(mine_msgs + [STOP_BLOCKED_TAIL]))
+        return HookOutput(exit_code=2, stderr="\n".join(mine_msgs + [STOP_BLOCKED_TAIL]), error=error)
     if mine:
         _append_pending(brain, mine_msgs)
-    return HookOutput()
+    return HookOutput(error=error)
 
 
 # ---------------------------------------------------------------- entry points
 
 def handle(brain: core.Brain, ev: core.Event) -> HookOutput:
     """Run the handler for one event. Never raises. Output passes through `core.safe_block` last."""
-    out = _handle(brain, ev)
+    run = hooklog.Run(brain, ev.name, ev.agent)
+    outcome = "interrupted"
+    try:
+        out = _handle(brain, ev)
+        outcome = out.error or "ok"
+    finally:
+        run.finish(outcome)
     try:
         out.context = core.safe_block(out.context)
         out.stderr = core.safe_block(out.stderr)
@@ -536,7 +550,8 @@ def _handle(brain: core.Brain, ev: core.Event) -> HookOutput:
             return HookOutput(context=_cap(_prompt(brain, ev), PROMPT_CAP))
         return HookOutput()
     except Exception as e:  # noqa: BLE001
-        return HookOutput(context="lack hook %s failed: %s: %s" % (_clean(ev.name, 40), type(e).__name__, _clean(e, 200)))
+        return HookOutput(context="lack hook %s failed: %s: %s" % (_clean(ev.name, 40), type(e).__name__, _clean(e, 200)),
+                          error=type(e).__name__)
 
 
 def render_for(ev: core.Event, out: HookOutput, normalized: bool = False) -> str:

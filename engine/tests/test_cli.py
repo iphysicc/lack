@@ -169,6 +169,20 @@ class LauncherExitStatusTests(CliBase):
         self.assertIn(b"Python 3 not found", p.stdout)
 
 
+class HookHealthTests(CliBase):
+    def test_setup_check_reports_health_without_changing_the_exit_code(self):
+        def check():
+            return subprocess.run([sys.executable, str(ENGINE / "lack.py"), "setup", "--check"], capture_output=True,
+                                  env=self.env(), timeout=60)
+        before = check()
+        self.assertIn(b"no hook runs logged", before.stdout)
+        self.hook("post-tool", b"not json")
+        after = check()
+        self.assertIn(b"! post-tool:", after.stdout)
+        self.assertIn(b"errors: JSONDecodeError x1", after.stdout)
+        self.assertEqual(after.returncode, before.returncode)
+
+
 class ImportSafetyTests(CliBase):
     def broken_engine(self):
         eng = self.tmp / "engine"

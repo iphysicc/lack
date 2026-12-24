@@ -11,7 +11,8 @@
     lack decisions AREA              active and rejected decisions for an area
     lack summary                     the session-start summary
     lack skills                      install brain skills into the harness skills directory
-    lack setup [--print|--check]     hook wiring for this machine (--print: the settings JSON alone)
+    lack setup [--print|--check]     hook wiring for this machine (--print: the settings JSON alone; --check also
+                                     reports slow, failed and killed hooks, as warnings)
     lack setup --apply [--replace T] write the wiring into this machine's settings (backs up first)
     lack setup --revert              restore the settings from that backup
     lack corrections [--days N]      moments the owner corrected the agent in past sessions (candidates for rules)
@@ -151,6 +152,11 @@ def cmd_setup(brain, args) -> int:
     if args.check:
         problems = setup.doctor(brain)
         print("\n".join(problems) if problems else "lack setup: hooks and imports are in place.")
+        try:                             # warnings only: the exit code stays the wiring result
+            from lacklib import hooklog
+            print("\n".join(hooklog.report(brain)))
+        except Exception as e:  # noqa: BLE001
+            print("hook health: could not be read (%s)." % type(e).__name__)
         return 1 if problems else 0
     if args.print:                       # the settings fragment alone, as JSON (for --settings <file>)
         print(json.dumps(setup.settings_fragment(brain), indent=2))
@@ -193,6 +199,11 @@ def cmd_hook(brain, args) -> int:
         # keeps `exit_code: 2` in its JSON; adapters read that, not the process status.)
         return HOOK_BLOCK_STATUS if out.exit_code == 2 else out.exit_code
     except Exception as e:  # noqa: BLE001
+        try:
+            from lacklib import core, hooklog
+            hooklog.failed(core.Brain(), args.event, e)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             sys.stdout.write("lack hook %s failed: %s: %s (run: lack setup --check)\n"
                              % (_plain(args.event)[:40], type(e).__name__, _plain(e)[:200]))

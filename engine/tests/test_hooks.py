@@ -3,11 +3,12 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from lacklib import core, hooks
+from lacklib import core, hooklog, hooks
 
 ENGINE = Path(__file__).resolve().parent.parent
 
@@ -332,6 +333,102 @@ class Stop(Base):
         self.assertEqual(out.exit_code, 0)
         pending = (self.brain.local / hooks.PENDING_FILE).read_text(encoding="utf-8")
         self.assertIn("not committed: notes/leak.md", pending)
+
+
+
+class HookLog(Base):
+    def rows(self):
+        text = (self.root / ".local" / hooklog.LOG_FILE).read_text(encoding="utf-8")
+        return [line.split("\t") for line in text.splitlines()]
+
+    def log(self, *rows):
+        """rows: (seconds ago, phase, run id, event, ms, outcome)."""
+        self.brain.ensure_local()
+        now = int(time.time())
+        with open(self.root / ".local" / hooklog.LOG_FILE, "a", encoding="utf-8", newline="\n") as f:
+            for ago, phase, run, event, ms, outcome in rows:
+                f.write("%d\t%s\t%s\t%s\tclaude\t%s\t%s\n" % (now - ago, phase, run, event, ms, outcome))
+
+    def test_a_run_logs_start_and_done(self):
+        hooks.handle(self.brain, self.ev("pre-compact", agent="codex"))
+        start, done = self.rows()
+        self.assertEqual((start[1], done[1]), ("start", "done"))
+        self.assertEqual(start[2], done[2])
+        self.assertEqual(done[3:5], ["pre-compact", "codex"])
+        self.assertTrue(0 <= int(done[5]) < 5000)
+        self.assertEqual(done[6], "ok")
+
+    def test_a_raising_handler_is_logged_by_class_name_only(self):
+        with mock.patch.object(hooks, "_prompt", side_effect=KeyError("private words")):
+            out = hooks.handle(self.brain, self.ev("prompt", prompt="private words"))
+        self.assertIn("lack hook prompt failed: KeyError", out.context)
+        self.assertEqual(out.exit_code, 0)
+        self.assertEqual(self.rows()[-1][6], "KeyError")
+        self.assertNotIn("private", (self.root / ".local" / hooklog.LOG_FILE).read_text(encoding="utf-8"))
+
+    def test_a_swallowed_session_start_step_counts_as_an_error(self):
+        with mock.patch.object(hooks, "_run_sync", side_effect=RuntimeError("x")):
+            out = hooks.handle(self.brain, self.ev("session-start"))
+        self.assertIn("sync failed", out.context)
+        self.assertEqual(self.rows()[-1][6], "RuntimeError")
+
+    def test_unknown_events_are_not_logged(self):
+        hooks.handle(self.brain, self.ev("some\ttext"))
+        self.assertFalse((self.root / ".local" / hooklog.LOG_FILE).exists())
+
+    def test_an_unwritable_log_does_not_break_the_hook(self):
+        (self.root / ".local").write_text("a file, not a directory", encoding="utf-8")
+        out = hooks.handle(self.brain, self.ev("pre-compact"))
+        self.assertEqual(out, hooks.HookOutput(context=hooks.BEFORE_COMPACT))
+
+    def test_only_an_old_unfinished_start_is_a_kill(self):
+        self.log((60, "start", "old", "post-tool", "-", "-"), (2, "start", "new", "post-tool", "-", "-"))
+        self.assertEqual([r["outcome"] for r in hooklog._runs(self.brain, 0)], ["killed"])
+        self.assertIn("1 run(s), 1 unfinished (killed) [killed runs]", hooklog.report(self.brain)[1])
+
+    def test_report_math_skips_malformed_lines(self):
+        self.log(*[(100, "done", str(i), "post-tool", i * 10, "ok") for i in range(1, 21)])
+        with open(self.root / ".local" / hooklog.LOG_FILE, "ab") as f:
+            f.write(b"garbage\n\xff\xfe\n1\tdone\tx\tpost-tool\n\n")
+        self.assertEqual(hooklog.report(self.brain)[1:],
+                         ["   post-tool: 20 run(s), median 105 ms, p95 190 ms, slowest 200 ms"])
+
+    def test_report_flags_slow_runs_and_recent_errors(self):
+        self.log((100, "done", "a", "prompt", 6000, "ok"), (2 * 86400, "done", "b", "stop", 10, "OSError"),
+                 (100, "done", "c", "post-tool", 10, "OSError"), (8 * 86400, "done", "d", "pre-compact", 10, "OSError"))
+        out = "\n".join(hooklog.report(self.brain))
+        self.assertIn("! prompt: 1 run(s), median 6000 ms, p95 6000 ms, slowest 6000 ms "
+                      "[p95 is over half of the 10 s timeout]", out)
+        self.assertIn("! post-tool:", out)
+        self.assertIn("errors: OSError x1 [errors in the last 24h]", out)
+        self.assertIn("   stop:", out)                 # an older error is listed, not flagged
+        self.assertNotIn("pre-compact", out)           # outside the 7 days
+
+    def test_report_without_a_log(self):
+        self.assertEqual(hooklog.report(self.brain), ["hook health: no hook runs logged in the last 7 days."])
+
+    def test_rotation_keeps_the_newest_rows(self):
+        with mock.patch.object(hooklog, "MAX_BYTES", 2000):
+            for _ in range(100):
+                hooks.handle(self.brain, self.ev("pre-compact"))
+            hooks.handle(self.brain, self.ev("prompt"))
+        path = self.root / ".local" / hooklog.LOG_FILE
+        self.assertLessEqual(path.stat().st_size, 2000)
+        rows = self.rows()
+        self.assertTrue(all(len(r) == 7 for r in rows))
+        self.assertEqual(rows[-1][3], "prompt")
+        self.assertEqual(list(path.parent.glob("*.tmp.*")), [])
+
+    def test_the_summary_line_appears_once_a_day(self):
+        self.log((100, "done", "a", "post-tool", 10, "OSError"))
+        self.assertEqual(hooklog.daily_warning(self.brain), hooklog.SUMMARY_LINE)
+        self.assertIsNone(hooklog.daily_warning(self.brain))
+        (self.root / ".local" / hooklog.WARNED_FILE).write_text("%d\n" % (time.time() - 90000), encoding="utf-8")
+        self.assertEqual(hooklog.daily_warning(self.brain), hooklog.SUMMARY_LINE)
+
+    def test_healthy_or_old_problems_stay_silent_in_the_summary(self):
+        self.log((100, "done", "a", "post-tool", 9000, "ok"), (2 * 86400, "done", "b", "stop", 10, "OSError"))
+        self.assertIsNone(hooklog.daily_warning(self.brain))
 
 
 if __name__ == "__main__":

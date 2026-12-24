@@ -85,6 +85,13 @@ class SummaryTests(unittest.TestCase):
         init_repo(self.b.root)
         self.assertEqual(self.render(), "")
 
+    def test_hook_problem_line_appears_once(self):
+        self.b.ensure_local()
+        (self.b.local / "hook-log.tsv").write_text("%d\tdone\ta\tstop\tclaude\t5\tOSError\n" % time.time(),
+                                                   encoding="utf-8")
+        self.assertEqual(self.render(), "A hook was killed or failed in the last 24h: run lack setup --check.")
+        self.assertEqual(self.render(), "")
+
     def test_pending_messages_shown_and_deleted(self):
         self.b.ensure_local()
         (self.b.local / "pending-messages").write_text("not committed: a.md: x\n\nsecond\n", encoding="utf-8")

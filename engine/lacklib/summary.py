@@ -146,6 +146,11 @@ def _w_sync_health(brain: core.Brain) -> List[str]:
     return out
 
 
+def _w_hooks(brain: core.Brain) -> List[str]:
+    line = _mod("hooklog").daily_warning(brain)
+    return [line] if line else []
+
+
 def _w_upstream(brain: core.Brain) -> List[str]:
     return _mod("update").summary_lines(brain)
 
@@ -297,7 +302,7 @@ def _section(fn, brain: core.Brain) -> List[str]:
 def render(brain: core.Brain) -> str:
     """The session-start summary; "" when there is nothing to say. Never raises."""
     warnings: List[str] = []
-    for fn in (_w_pending_messages, _w_check, _w_recall, _w_review_due, _w_sync_health, _w_upstream):
+    for fn in (_w_pending_messages, _w_check, _w_recall, _w_review_due, _w_sync_health, _w_hooks, _w_upstream):
         warnings.extend(_section(fn, brain))
     clean_monitor = False
     try:
