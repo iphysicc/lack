@@ -72,8 +72,11 @@ set `"obsolete_claims": {"store": ["store is still in test mode"]}` locally. Mat
 case-insensitive review hints and never rewrite memory.
 
 `lack recall` uses the current repository when called without words. An explicit question must match
-the topic, even inside a repository. English and Turkish terms, current decisions and local aliases
-help rank the results. An absolute path or a path starting with `~/` takes precedence over a repository
+the topic, even inside a repository. Note names, descriptions and aliases rank first; after them the text
+of notes, decisions, skills, `me/`, this machine's notes and its open items is searched section by section. A section
+counts when it shares two uncommon words with the question or holds an exact identifier such as `CVE-2026-1234`
+or `hooks.py`. The result points to it as `notes/<name>.md  § <heading>` and never quotes it. English and Turkish terms,
+current decisions and local aliases help rank the results. An absolute path or a path starting with `~/` takes precedence over a repository
 basename.
 
 To find current decisions by their recorded date, try `lack recall yesterday billing` or
@@ -97,7 +100,8 @@ on the right, also in its inflected forms, so a term your notes spell differentl
 
 Keep private examples in `.local/recall-cases.json`. Run `lack recall --test` to check the first
 result for each example and every exact note name. Use a null expectation for an unrelated query.
-Invalid or missing examples and mismatched results produce a nonzero exit status.
+Invalid or missing examples and mismatched results produce a nonzero exit status. Examples you never tuned on
+can go in `.local/recall-holdout.json`: they are reported as hit@1 and hit@3 and never change the exit status.
 
 ```json
 [

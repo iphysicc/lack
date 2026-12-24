@@ -108,3 +108,116 @@ class Recall(Base):
             self.assertCountEqual([c.project for c in corrections.find(self.brain)], ["codex", "antigravity"])
             corrections.mark(self.brain)
             self.assertFalse(corrections.find(self.brain))
+
+    def section(self, rel, heading, text, desc="d"):
+        parts = rel[:-3].split("/")
+        name = parts[1] if parts[0] == "skills" else parts[-1]
+        return self.write(rel, note_text(name, desc=desc) + "## %s\n%s\n" % (heading, text))
+
+    def rank(self, query):
+        return recall.rank(list(core.iter_notes(self.brain)), self.brain.config(), query)
+
+    def test_turkish_endings_fold_on_both_sides(self):
+        for forms in ("yedek yedeği yedeğimiz yedekler yedekten",
+                      "sunucu sunucuda sunucuların sunucusunda sunucudaki sunucudan",
+                      "not notların notlarda", "kitap kitabı kitapta kitaplarında", "dizin dizini dizinde",
+                      "adres adresi adreste", "ağaç ağacı ağaçlar"):
+            self.assertEqual(len({frozenset(recall.tokens(w)) for w in forms.split()}), 1, forms)
+        self.assertEqual(recall.tokens("yedeği"), recall.tokens("backup"))
+        self.assertEqual(recall.tokens("evde"), {"evde"})       # a stem keeps at least three letters
+        for pair in ("table tab", "handler hand", "update up", "note not", "domain dom", "mode mod"):
+            a, b = pair.split()
+            self.assertNotEqual(recall.tokens(a), recall.tokens(b), pair)
+
+    def test_body_answers_what_no_description_says(self):
+        self.section("notes/alpha.md", "Night work", "The greenhouse sprinkler runs from the northern tank.")
+        self.section("notes/beta.md", "Kitaplık", "Eski kitaplar bodrumdaki dolapta duruyor.")
+        out = recall.suggest(self.brain, "which tank feeds the sprinkler")
+        self.assertIn("- `notes/alpha.md`  § `Night work`", out)
+        self.assertNotIn("northern", out)                       # a locator, never note text
+        self.assertIn("notes/beta.md", recall.suggest(self.brain, "kitabı hangi dolaba koyduk"))
+        self.assertEqual(self.rank("sprinkler"), [])             # one shared word is not evidence
+        self.assertEqual(self.rank("bugün which tank feeds the sprinkler"), ["alpha"])      # a date in passing
+        for chatter in ("tamam devam", "selam", "teşekkürler eline sağlık", "ok thanks, go on", "what about this"):
+            self.assertEqual(recall.suggest(self.brain, chatter), "", chatter)
+
+    def test_headings_skip_code_and_long_sections_split(self):
+        bullets = "\n".join("- ordinary line %d %s" % (i, "x" * 90) for i in range(30))
+        self.section("notes/alpha.md", "Real", "```\n# fake heading\n```\n%s\n- copper kettle" % bullets)
+        pieces = list(recall._sections(next(core.iter_notes(self.brain))))
+        self.assertEqual({h for h, _ in pieces}, {"", "Real"})
+        self.assertGreater(len(pieces), 3)
+        self.assertIn("§ `Real`", recall.suggest(self.brain, "copper kettle"))
+
+    def test_identifiers(self):
+        self.section("notes/alpha.md", "Accepted", "GHSA-ab12-cd34-ef56 stays open; see D-68 and CVE-2026-1111.")
+        self.section("notes/beta.md", "Paths", "`ntpath.isabs` changed, merge=union in src/tools/hooks.py, sk_live_x keys, v1.2.3")
+        for query in ("GHSA-ab12-cd34-ef56", "GHSA-ab12 advisory", "ab12", "D-68 neydi", "cve-2026-1111"):
+            self.assertEqual(self.rank(query)[:1], ["alpha"], query)
+        for query in ("ntpath.isabs", "ntpath isabs", "merge=union", "hooks.py", "lib/hooks.py'de hata", "sk_live", "v1.2.3"):
+            self.assertEqual(self.rank(query)[:1], ["beta"], query)
+        for query in ("CVE-2026-2222", "D-69", "union"):
+            self.assertEqual(self.rank(query), [], query)
+
+    def test_decision_and_other_files_are_pointed_to(self):
+        self.good_note("alpha")
+        for i in range(5):
+            self.decision("2026-01-0%d-other" % (i + 1), "active", "Unrelated choice %d" % i)
+        self.decision("2025-01-01-kept", "active", "Keep the old way")
+        path = self.root / "decisions/2025-01-01-kept.md"
+        path.write_text(path.read_text(encoding="utf-8") + "The walnut veneer cracked.\n", encoding="utf-8")
+        out = recall.suggest(self.brain, "walnut veneer")
+        self.assertIn("notes/alpha.md", out)
+        self.assertIn("Keep the old way", out)
+        self.assertNotIn("cracked", out)
+        self.section("skills/bake/SKILL.md", "Oven", "Preheat the ceramic stone.")
+        self.section("machines/testhost/disk.md", "Mounts", "The violet volume holds archives.")
+        self.section("machines/elsewhere/disk.md", "Mounts", "The orange volume holds archives.")
+        self.write("open.md", "- 2026-01-02 @testhost Renew badge ZX-81\n- 2026-01-02 @elsewhere Renew badge ZX-82\n")
+        shown = []
+        self.assertIn("- `skills/bake/SKILL.md`  § `Oven`", recall.suggest(self.brain, "preheat ceramic", shown=shown))
+        self.assertEqual(shown, ["skills/bake/SKILL"])           # what `skip` takes back
+        self.assertEqual(recall.suggest(self.brain, "preheat ceramic", skip=shown), "")
+        self.assertIn("machines/testhost/disk.md", recall.suggest(self.brain, "violet volume"))
+        self.assertNotIn("elsewhere", recall.suggest(self.brain, "orange volume archives"))
+        self.assertIn("- `open.md`", recall.suggest(self.brain, "ZX-81"))
+        self.assertEqual(recall.suggest(self.brain, "ZX-82"), "")
+
+    def test_long_paste_keeps_its_rarest_terms(self):
+        for i in range(20):
+            self.section("notes/filler%d.md" % i, "Part", "server started request finished worker process status")
+        self.section("notes/alpha.md", "Crash", "The worker dies with frobnicate underflow.")
+        paste = " ".join("server started request finished worker process status line%d" % i for i in range(30))
+        self.assertEqual(self.rank(paste), [])
+        self.assertEqual(self.rank(paste + " frobnicate underflow"), ["alpha"])
+
+    def test_name_hits_keep_precedence_and_weak_ones_do_not(self):
+        self.section("notes/alpha.md", "Intro", "nothing")
+        self.section("notes/beta.md", "Kiln", "Alpha glaze firing schedule and cobalt ratio.")
+        self.assertEqual(self.rank("alpha cobalt ratio firing")[:2], ["alpha", "beta"])
+        self.section("notes/gamma.md", "Intro", "nothing", desc="weekly schedule of the ratio meeting")
+        self.assertEqual(self.rank("cobalt glaze firing schedule ratio")[0], "beta")
+
+    def test_limit_reports_only_printed_names(self):
+        self.section("notes/alpha.md", "Kiln", "cobalt glaze ratio")
+        self.section("notes/beta.md", "Kiln", "cobalt glaze ratio")
+        shown = []
+        out = recall.suggest(self.brain, "cobalt glaze", limit=110, shown=shown)
+        self.assertLessEqual(len(out), 110)
+        self.assertEqual(shown, ["alpha"])
+
+    def test_holdout_is_reported_and_never_fails(self):
+        self.section("notes/alpha.md", "Kiln", "cobalt glaze ratio")
+        self.section("skills/bake/SKILL.md", "Oven", "Preheat the ceramic stone.")
+        self.write(".local/recall-cases.json", '[{"query": "alpha", "expect": "alpha"}]')
+        self.assertNotIn("Holdout", recall.benchmark(self.brain)[1])
+        self.write(".local/recall-holdout.json", json.dumps([
+            {"query": "cobalt glaze", "expect": "alpha"}, {"query": "preheat ceramic", "expect": "skills/bake/SKILL"},
+            {"query": "selam", "expect": None}, {"query": "alpha", "expect": "missing"}]))
+        code, text = recall.benchmark(self.brain)
+        self.assertEqual(code, 0)
+        self.assertIn("Holdout hit@1: 3/4\nHoldout hit@3: 3/4", text)
+        self.assertIn("Holdout miss 4", text)
+        self.assertTrue(text.splitlines()[-1].startswith("2/2 passed"))      # the session summary quotes this line
+        self.write(".local/recall-holdout.json", "{")
+        self.assertEqual(recall.benchmark(self.brain)[0], 0)
