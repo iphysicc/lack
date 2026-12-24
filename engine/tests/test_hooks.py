@@ -219,6 +219,71 @@ class Prompt(Base):
         self.write(".local/config.json", '{"prompt_recall": false}')
         self.assertEqual(self.ask("billing refunds", session="s4"), "")
 
+    def submit(self, text, session="s1"):
+        """Through the harness payload parser, where machine-written turns are dropped."""
+        ev = core.Event.from_claude({"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text})
+        return hooks.handle(self.brain, ev).context
+
+    def test_turns_the_harness_wrote_get_no_recall_and_no_marks(self):
+        reminder = "<system-reminder>\nbilling refunds\n</system-reminder>\n"
+        note = "<task-notification>\n<task-id>a1</task-id>\n<summary>billing refunds</summary>\n</task-notification>"
+        for text in (note, reminder + note, reminder + reminder, "<system-reminder>\nbilling refunds",
+                     "[SYSTEM NOTIFICATION - NOT USER INPUT]\nbilling refunds",
+                     '  <wake reason="external-event">billing refunds</wake>',
+                     "<webhook-payload>billing refunds</webhook-payload>",
+                     "<child-session-event>billing refunds</child-session-event>",
+                     'Another Claude session sent a message:\n<agent-message from="a">billing refunds</agent-message>',
+                     '<agent-message from="a">billing refunds</agent-message>',
+                     "<local-command-stdout>billing refunds</local-command-stdout>",
+                     "<command-name>/x</command-name> billing refunds", "<bash-input>billing refunds</bash-input>"):
+            self.assertEqual(self.submit(text), "", text)
+        self.assertEqual(core.read_trace(self.brain, "s1"), [])
+        ev = core.Event.from_normalized({"name": "prompt", "session": "s1", "prompt": note})
+        self.assertEqual(hooks.handle(self.brain, ev).context, "")
+
+    def test_human_text_still_recalls_around_those_tags(self):
+        reminder = "<system-reminder>\n" + "x" * core.PROMPT_MAX + "\n</system-reminder>\n\n"
+        self.assertIn("notes/billing.md", self.submit(reminder + "billing refunds"))
+        self.assertIn("notes/billing.md", self.submit("why does <task-notification> mention billing refunds?", "s2"))
+        self.assertIn("notes/billing.md", self.submit('<pasted_content id="1">\nbilling refunds', "s3"))
+
+    def compact(self, session="s1"):
+        out = hooks.handle(self.brain, self.ev("session-start", source="compact", session=session))
+        self.assertEqual(out.context, hooks.AFTER_COMPACT)
+
+    def test_a_compaction_shows_decisions_and_pointers_again(self):
+        note = str(self.root / "notes" / "billing.md")
+        repo = self.make_repo("app")
+        self.assertIn("crypto", self.post("Read", file_path=note).context)
+        self.assertIn("notes/gateway.md", self.ask("edge gateway"))
+        self.post("Edit", file_path=str(repo / "a.py"))
+        core.trace(self.brain, "s1", "write", "notes/billing.md")
+        core.trace(self.brain, "s1", "note", "desc:notes/billing.md")
+        self.compact()
+        rows = core.read_trace(self.brain, "s1")
+        live = hooks._live_marks(rows)
+        self.assertEqual(live, {"desc:notes/billing.md"})
+        self.assertIn(("write", "notes/billing.md"), [(k, v) for _, k, v in rows])
+        self.assertIn("notes/gateway.md", self.ask("edge gateway"))
+        self.assertIn("crypto", self.post("Read", file_path=note).context)
+        self.assertEqual(self.post("Read", file_path=note).context, "")     # marked again after the reset
+        self.post("Edit", file_path=str(repo / "a.py"))
+        self.assertTrue(any(v.startswith("recall:") for v in hooks._live_marks(core.read_trace(self.brain, "s1"))))
+
+    def test_a_subagent_read_does_not_count_for_the_parent(self):
+        def read(**kw):
+            ev = core.Event.from_claude(dict({
+                "hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "Read",
+                "tool_input": {"file_path": str(self.root / "notes" / "billing.md")}}, **kw))
+            return hooks.handle(self.brain, ev).context
+
+        self.assertIn("crypto", read(agent_id="a1", agent_type="Explore"))
+        self.assertEqual(read(agent_id="a1"), "")
+        self.assertIn("notes/billing.md", self.ask("billing refunds"))       # the parent has not seen it
+        self.assertIn("crypto", read())
+        self.assertIn("crypto", read(agent_id="a2"))
+        self.assertEqual(read(agent_type="reviewer"), "")                    # --agent main thread: same context
+
     def test_rendered_for_claude_as_prompt_context(self):
         ev = core.Event.from_claude({"hook_event_name": "UserPromptSubmit", "session_id": "s5",
                                      "prompt": "billing refunds " + "x" * 5000})

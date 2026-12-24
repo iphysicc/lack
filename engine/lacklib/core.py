@@ -424,6 +424,22 @@ def visible_on_this_machine(brain: Brain, rel: str) -> bool:
 
 # ---------------------------------------------------------------- hook events
 
+# A harness also submits turns nobody typed (finished tasks, other sessions, webhooks, command output).
+_REMINDERS_RE = re.compile(r"(?:\s*<system-reminder>.*?</system-reminder>)*\s*", re.S)
+_MACHINE_OPENINGS = (
+    "<system-reminder", "[SYSTEM NOTIFICATION", "<task-notification", "<wake reason=", "<webhook-payload",
+    "<child-session-event", "<agent-message", "<cross-session-message", "Another Claude session sent a message:",
+    "<local-command-", "<command-name>", "<command-message>", "<bash-input>", "<bash-stdout>", "<bash-stderr>",
+)
+
+
+def human_prompt(text: str) -> str:
+    """What a person typed in this turn, or "". Judged by how the turn opens, after any leading system-reminder
+    blocks, so a message that only quotes such a tag still counts."""
+    rest = text[_REMINDERS_RE.match(text).end():]
+    return "" if rest.startswith(_MACHINE_OPENINGS) else rest.rstrip()
+
+
 @dataclass
 class Event:
     """Harness-neutral hook input. Claude Code and Antigravity adapters both produce this."""
@@ -438,7 +454,8 @@ class Event:
     stop_active: bool = False       # stop: the harness is already continuing because of a stop hook
     agent: str = "claude"           # which harness produced the event
     budget: float = 0               # seconds the harness gives its hooks for sync work; 0 = the engine's default
-    prompt: str = ""                # prompt: what the user just typed
+    prompt: str = ""                # prompt: what the user just typed ("" for a turn the harness wrote)
+    agent_id: str = ""              # set when the hook fired inside a subagent; its context is not the parent's
 
     @staticmethod
     def from_claude(data: dict) -> "Event":
@@ -455,14 +472,16 @@ class Event:
             command=str(ti.get("command", "")),
             skill=str(ti.get("skill", "")),
             stop_active=bool(data.get("stop_hook_active", False)),
-            prompt=str(data.get("prompt") or "")[:PROMPT_MAX],
+            prompt=human_prompt(str(data.get("prompt") or ""))[:PROMPT_MAX],
+            agent_id=re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("agent_id") or "")),
         )
 
     @staticmethod
     def from_normalized(data: dict) -> "Event":
-        keys = ("name", "session", "cwd", "source", "tool", "file_path", "command", "skill", "agent", "prompt")
+        keys = ("name", "session", "cwd", "source", "tool", "file_path", "command", "skill", "agent", "prompt", "agent_id")
         ev = Event(**{k: str(data.get(k, "")) for k in keys if k in data})
-        ev.prompt = ev.prompt[:PROMPT_MAX]
+        ev.prompt = human_prompt(ev.prompt)[:PROMPT_MAX]
+        ev.agent_id = re.sub(r"[^A-Za-z0-9_-]", "", ev.agent_id)
         ev.session = re.sub(r"[^A-Za-z0-9_-]", "", ev.session)
         ev.stop_active = str(data.get("stop_active", "")).lower() in ("1", "true")
         try:

@@ -147,7 +147,8 @@ def patch_paths(patch, cwd):
 
 def post_tool(data):
     root = brain_root()
-    base = {"name": "post-tool", "session": session_id(data), "cwd": str(data.get("cwd") or ""), "agent": "codex"}
+    base = {"name": "post-tool", "session": session_id(data), "cwd": str(data.get("cwd") or ""), "agent": "codex",
+            "agent_id": str(data.get("agent_id") or "")}
     tool = str(data.get("tool_name") or "")
     ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     cmd = str(ti.get("command") or "")
@@ -195,7 +196,7 @@ def prompt(data):
         return 0
     ctx, _, _ = run_engine(brain_root(), "prompt", {
         "name": "prompt", "session": session_id(data), "cwd": str(data.get("cwd") or ""), "agent": "codex",
-        "prompt": text[:2000]}, timeout=8)
+        "prompt": text}, timeout=8)
     if ctx.strip().startswith("Related memory"):
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                             "additionalContext": ctx.strip()}}, ensure_ascii=False))

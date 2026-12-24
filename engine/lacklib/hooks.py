@@ -19,7 +19,7 @@ import re
 import stat
 import time
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from . import core
 
@@ -61,6 +61,7 @@ WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit", "NotebookEdit"))
 IGNORED_TOP = frozenset((".git", ".local"))
 READ_IGNORED_TOP = frozenset((".git", ".local", "engine"))
 PENDING_FILE = "pending-messages"
+CONTEXT_MARKS = ("area:", "prompt:", "recall:")     # "already in context" marks; a compaction voids them
 LEGACY_HOOKS = ("~/.claude/settings.json still has hooks an older Lack engine wrote (bash guard or session-end): "
                 "run lack setup --apply to remove them.")
 RULE_WRITES_FILE = "rule-writes.tsv"     # epoch, session: rules/ writes by Codex and Antigravity (lack corrections)
@@ -124,12 +125,28 @@ def _event_path(ev: core.Event) -> str:
     return _native(p)
 
 
-def _noted(rows: List[Tuple[int, str, str]], value: str) -> bool:
-    return any(k == "note" and v == value for _, k, v in rows)
+def _mark(ev: core.Event, value: str) -> str:
+    """A subagent shares the session id but not the context, so its marks carry its own id."""
+    return value + " @" + ev.agent_id if ev.agent_id else value
 
 
-def _note(brain: core.Brain, session: str, value: str) -> None:
-    core.trace(brain, session, "note", value)
+def _live_marks(rows: List[Tuple[int, str, str]]) -> Set[str]:
+    """Marks still valid: a compaction drops the CONTEXT_MARKS recorded before it."""
+    live: Set[str] = set()
+    for _, kind, value in rows:
+        if kind == "note":
+            live.add(value)
+        elif kind == "compact":
+            live = {v for v in live if not v.startswith(CONTEXT_MARKS)}
+    return live
+
+
+def _noted(rows: List[Tuple[int, str, str]], ev: core.Event, value: str) -> bool:
+    return _mark(ev, value) in _live_marks(rows)
+
+
+def _note(brain: core.Brain, ev: core.Event, value: str) -> None:
+    core.trace(brain, ev.session, "note", _mark(ev, value))
 
 
 def _entry_name(line: str) -> str:
@@ -225,6 +242,10 @@ def _run_sync(brain: core.Brain, ev: core.Event, quick: bool):
 
 def _session_start(brain: core.Brain, ev: core.Event) -> HookOutput:
     if ev.source == "compact":
+        try:
+            core.trace(brain, ev.session, "compact", "")    # appended, so concurrent hooks lose no rows
+        except OSError:
+            pass
         return HookOutput(context=AFTER_COMPACT)
     from . import index, setup
     old_index = _read_text(brain.abs(core.INDEX_FILE))
@@ -273,7 +294,7 @@ def _stale_description(brain: core.Brain, ev: core.Event, rel: str, rows: List[T
     if not ev.session or rel.split("/", 1)[0] not in DESC_NOTE_DIRS or not rel.endswith(".md"):
         return ""
     key = "desc:" + rel
-    if _noted(rows, key):
+    if _noted(rows, ev, key):
         return ""
     try:
         code, old, _ = brain.git("show", "HEAD:" + rel, timeout=5)
@@ -285,7 +306,7 @@ def _stale_description(brain: core.Brain, ev: core.Event, rel: str, rows: List[T
         if new_err or old_err or not isinstance(desc, str) or not desc or new_body == old_body \
                 or desc != old_fm.get("description"):
             return ""
-        _note(brain, ev.session, key)
+        _note(brain, ev, key)
         return DESC_STALE % (_clean(rel, 200), _clean(desc, 200))
     except Exception:  # noqa: BLE001
         return ""
@@ -314,8 +335,8 @@ def _post_write_outside(brain: core.Brain, ev: core.Event, path: str) -> str:
     root = repo_root(path)
     if root is not None and brain.rel(root) is None:
         key = "recall:" + root
-        if not _noted(core.read_trace(brain, ev.session), key):
-            _note(brain, ev.session, key)
+        if not _noted(core.read_trace(brain, ev.session), ev, key):
+            _note(brain, ev, key)
             from . import recall
             hint = recall.suggest(brain, "", root)
             if hint:
@@ -373,9 +394,9 @@ def _post_read(brain: core.Brain, ev: core.Event) -> str:
         return ""
     area = parts[1][:-3]
     key = "area:" + area
-    if _noted(core.read_trace(brain, ev.session), key):
+    if _noted(core.read_trace(brain, ev.session), ev, key):
         return ""
-    _note(brain, ev.session, key)
+    _note(brain, ev, key)
     from . import index
     return index.render_decisions(brain, area, limit=DECISIONS_CAP)
 
@@ -384,16 +405,16 @@ def _prompt(brain: core.Brain, ev: core.Event) -> str:
     """Recall on what the user just typed: the notes it names and their closest decisions, as pointers. Silent when
     nothing matches, for a slash command, and for a note this session already read or was pointed to. Off with
     `"prompt_recall": false` in .local/config.json."""
-    text = ev.prompt.strip()
+    text = ev.prompt.strip()                    # already "" for a machine-written turn
     if not text or text.startswith("/") or brain.config().get("prompt_recall") is False:
         return ""
-    rows = core.read_trace(brain, ev.session)
-    seen = {v.split(":", 1)[1] for _, k, v in rows if k == "note" and v.startswith(("area:", "prompt:"))}
+    marks = _live_marks(core.read_trace(brain, ev.session))
+    seen = {v.split(":", 1)[1] for v in marks if v.startswith(("area:", "prompt:"))}
     from . import recall
     shown: List[str] = []
     hint = recall.suggest(brain, text, "", limit=PROMPT_CAP, skip=seen, shown=shown)
     for name in shown:
-        _note(brain, ev.session, "prompt:" + name)
+        _note(brain, ev, "prompt:" + name)
     return hint
 
 
